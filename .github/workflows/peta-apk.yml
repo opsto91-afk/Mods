@@ -69,3 +69,19 @@ jobs:
           TAG="peta-v1-${GITHUB_RUN_NUMBER}"
           gh release create "$TAG" peta/dist/Peta-v1-arm64.apk             --title "Peta v1 (build ${GITHUB_RUN_NUMBER})"             --notes "Peta private AI workspace — arm64 APK. Install directly on Android."             --target "$GITHUB_SHA" || true
           echo "Release: $TAG"
+
+      - name: Publish Peta APK to apk-output branch
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE"
+          cp peta/dist/Peta-v1-arm64.apk /tmp/Peta-v1-arm64.apk
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan peta-apk-output
+          git rm -rfq --cached . || true
+          mkdir -p apk
+          cp /tmp/Peta-v1-arm64.apk apk/Peta-v1-arm64.apk
+          printf 'Commit: %s\nRun: %s/%s/actions/runs/%s\n' "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > apk/BUILD_INFO.txt
+          git add -f apk/Peta-v1-arm64.apk apk/BUILD_INFO.txt
+          git commit -m "Peta APK build ${GITHUB_RUN_NUMBER}"
+          git push --force origin HEAD:peta-apk-output
