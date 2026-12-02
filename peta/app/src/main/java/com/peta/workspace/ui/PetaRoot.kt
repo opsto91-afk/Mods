@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -124,11 +125,17 @@ fun PetaRoot(vm: MainViewModel) {
             snackbarHost = { SnackbarHost(snackbar) }
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) {
+                Column(Modifier.fillMaxSize()) {
+                if (tab != MainTab.CHAT) {
+                    IconButton(onClick = { scope.launch { drawerState.open() } }, modifier = Modifier.size(40.dp)) {
+                        Icon(Icons.Filled.Menu, "Menu", tint = c.text)
+                    }
+                }
                 AnimatedContent(
                     targetState = tab,
                     transitionSpec = {
-                        (fadeIn(tween(160)) + slideInHorizontally({ it / 5 }, tween(160))) togetherWith
-                            (fadeOut(tween(110)) + slideOutHorizontally({ -it / 5 }, tween(110)))
+                        (fadeIn(tween(160)) + slideInHorizontally(animationSpec = tween(160), initialOffsetX = { it / 5 })) togetherWith
+                            (fadeOut(tween(110)) + slideOutHorizontally(animationSpec = tween(110), targetOffsetX = { -it / 5 }))
                     },
                     label = "tab"
                 ) { t ->
@@ -141,6 +148,7 @@ fun PetaRoot(vm: MainViewModel) {
                         MainTab.INBOX -> InboxScreen(vm)
                         MainTab.SETTINGS -> SettingsScreen(vm)
                     }
+                }
                 }
             }
         }

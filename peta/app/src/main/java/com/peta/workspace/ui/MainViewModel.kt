@@ -42,7 +42,7 @@ import java.io.File
 import java.util.UUID
 
 enum class MainTab(val label: String) {
-    CHAT("Chat"), WEB("Web AI"), PROJECTS("Projects"), TOOLS("Tools"), INBOX("Inbox"), SETTINGS("Settings")
+    CHAT("Chat"), WEB("Web AI"), PROJECTS("Projects"), TOOLS("Tools"), SAVED("Saved"), INBOX("Inbox"), SETTINGS("Settings")
 }
 
 data class PendingAttachment(val name: String, val mimeType: String, val path: String, val size: Long)
@@ -122,6 +122,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _openedFile = MutableStateFlow<Pair<String, String>?>(null)
     val openedFile: StateFlow<Pair<String, String>?> = _openedFile.asStateFlow()
 
+    private val _saved = MutableStateFlow<List<SavedEntry>>(emptyList())
+    val saved: StateFlow<List<SavedEntry>> = _saved.asStateFlow()
+
     private var agentJob: Job? = null
     private var saveJob: Job? = null
 
@@ -135,10 +138,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             _chats.value = chats
             _current.value = chats.first()
-        }
-        if (_webTabs.value.isEmpty()) {
-            val preset = WebAiCatalog.builtIn.first()
-            addWebTab(preset)
         }
     }
 
@@ -179,12 +178,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun newChat(mode: ChatMode = ChatMode.API, projectId: String? = null) {
         val chat = ChatStore.newChat(c, mode = mode, modelId = _aiSettings.value.model, projectId = projectId)
         _current.value = chat
+        _activeWebTab.value = null
         _chats.value = ChatStore.list(c)
         _tab.value = MainTab.CHAT
     }
 
     fun openChat(id: String) {
         ChatStore.get(c, id)?.let { _current.value = it }
+        _activeWebTab.value = _webTabs.value.firstOrNull { it.chatId == id }?.id
         _tab.value = MainTab.CHAT
     }
 
@@ -208,8 +209,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             val added = uris.mapNotNull { uri ->
                 runCatching {
-                    val f = WorkspaceFiles.importUri(c, uri, "attachments").getOrThrow()
-                    PendingAttachment(f.name, c.contentResolver.getType(uri) ?: "application/octet-stream", f.absolutePath, f.length())
+                    val displayName = c.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                        if (cursor.moveToFirst()) cursor.getString(0) else null
+                    } ?: "attachment"
+                    val dir = File(PetaPaths.appRoot(c), "attachments").apply { mkdirs() }
+                    val f = File(dir, java.util.UUID.randomUUID().toString())
+                    c.contentResolver.openInputStream(uri)?.use { input -> f.outputStream().use { input.copyTo(it) } }
+                        ?: error("Cannot open attachment")
+                    PendingAttachment(displayName, c.contentResolver.getType(uri) ?: "application/octet-stream", f.absolutePath, f.length())
                 }.getOrNull()
             }
             _attachments.value = _attachments.value + added
@@ -234,10 +241,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _draft.value = ""
         _attachments.value = emptyList()
         val fileContext = atts.joinToString("\n") { a ->
-            val preview = runCatching { File(a.path).readText().take(6000) }.getOrNull()
+            val isText = a.mimeType.startsWith("text") || a.name.matches(Regex(".*\\.(txt|md|json|kt|java|py|cpp|c|h|js|ts|xml|yaml|yml|sh|gradle)$", RegexOption.IGNORE_CASE))
+            val preview = if (isText) runCatching { File(a.path).inputStream().bufferedReader().use { it.readText().take(6000) } }.getOrNull() else null
             if (preview != null && a.mimeType.startsWith("text") || preview != null && a.name.matches(Regex(".*\\.(txt|md|json|kt|java|py|cpp|c|h|js|ts|xml|yaml|yml|sh|gradle)$", RegexOption.IGNORE_CASE))) {
                 "Attached file ${a.name}:\n$preview"
-            } else "Attached file ${a.name} (${a.mimeType}, ${a.size} bytes) at ${a.path}"
+            } else "Attachment ${a.name} (${a.mimeType}, ${a.size} bytes): binary content is not sent to the model. Tell the user you cannot see or hear it."
         }
         agentJob?.cancel()
         agentJob = viewModelScope.launch(Dispatchers.IO) {
@@ -245,7 +253,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _liveText.value = ""
             _liveTools.value = emptyList()
             val settings = AiSettingsStore.load(c)
-            val result = AgentEngine.run(c, _current.value ?: base, text, fileContext, settings, object : AgentEngine.Listener {
+            val result = AgentEngine.run(c, base.copy(messages = chat.messages), text, fileContext, settings, object : AgentEngine.Listener {
                 override fun onUpdate(text: String, tools: List<ToolActivity>, step: Int) {
                     _liveText.value = text
                     _liveTools.value = tools
@@ -255,8 +263,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 role = Role.ASSISTANT, text = result.text, toolCalls = result.tools,
                 modelTag = "${settings.preset.name} · ${settings.model}"
             )
-            val latest = _current.value ?: base
-            _current.value = persist(latest.copy(messages = latest.messages + assistant))
+            val latest = ChatStore.get(c, base.id) ?: return@launch
+            val saved = persist(latest.copy(messages = latest.messages + assistant))
+            if (_current.value?.id == base.id) _current.value = saved
             _chats.value = ChatStore.list(c)
             _busy.value = false
             _liveText.value = ""
@@ -306,7 +315,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- Web AI ----------
     fun addWebTab(preset: WebAiPreset, title: String = preset.name) {
-        val tab = WebTab(presetId = preset.id, title = title, url = preset.url)
+        val tab = WebTab(presetId = preset.id, title = title, url = preset.url, chatId = _current.value?.id)
         val list = _webTabs.value + tab
         _webTabs.value = list
         WebTabStore.save(c, list)
@@ -340,7 +349,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openUrlInWebTab(url: String, title: String = "Web") {
-        val tab = WebTab(presetId = "custom", title = title, url = url)
+        val tab = WebTab(presetId = "custom", title = title, url = url, chatId = _current.value?.id)
         val list = _webTabs.value + tab
         _webTabs.value = list
         WebTabStore.save(c, list)
@@ -478,18 +487,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- Workspace folder (SAF) ----------
     fun setWorkspaceFolder(uri: Uri) {
-        viewModelScope.launch(Dispatchers.IO) {
-            runCatching {
-                c.contentResolver.takePersistableUriPermission(
-                    uri,
-                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                )
-            }
+        runCatching {
+            c.contentResolver.takePersistableUriPermission(
+                uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            )
             WorkspaceFiles.setTreeUri(c, uri)
             _currentFolder.value = ""
             refreshFiles()
-            toast("Folder set — TSRK can now use it")
-        }
+            toast("Folder set")
+        }.onFailure { toast("Could not access folder: ${it.message}") }
     }
 
     fun clearWorkspaceFolder() {

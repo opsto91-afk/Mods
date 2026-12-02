@@ -68,7 +68,7 @@ fun SavedScreen(vm: MainViewModel) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
             Text("Saved", color = c.text, fontSize = 24.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(2.dp))
-            Text("Every chat auto-saved here as text", color = c.subtext, fontSize = 12.sp)
+            Text("Bookmarked messages saved as text", color = c.subtext, fontSize = 12.sp)
         }
         if (saved.isEmpty()) {
             Column(
@@ -81,7 +81,7 @@ fun SavedScreen(vm: MainViewModel) {
                 Text("Nothing saved yet", color = c.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Chats you have will appear here as .txt files, one per chat.",
+                    "Bookmark a message to save it here.",
                     color = c.subtext, fontSize = 13.sp
                 )
             }
@@ -103,7 +103,7 @@ fun SavedScreen(vm: MainViewModel) {
                                     e.title, color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
                                 )
-                                IconButton(onClick = { vm.deleteSaved(e.fileName) }, modifier = Modifier.size(30.dp)) {
+                                IconButton(onClick = { opened = e }, modifier = Modifier.size(30.dp)) {
                                     Icon(Icons.Filled.Delete, "Delete", tint = c.subtext, modifier = Modifier.size(16.dp))
                                 }
                             }

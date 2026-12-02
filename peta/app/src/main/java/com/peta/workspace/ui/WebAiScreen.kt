@@ -91,10 +91,12 @@ private class WebViewHolder(val webView: WebView, var loadedUrl: String = "")
 @Composable
 fun WebAiScreen(vm: MainViewModel) {
     val c = LocalPetaColors.current
-    val tabs by vm.webTabs.collectAsState()
+    val allTabs by vm.webTabs.collectAsState()
+    val chat by vm.current.collectAsState()
+    val tabs = allTabs.filter { it.chatId == chat?.id || it.chatId == null }
     val activeId by vm.activeWebTab.collectAsState()
     val presets by vm.webAi.collectAsState()
-    val active = tabs.firstOrNull { it.id == activeId }
+    val active = tabs.firstOrNull { it.id == activeId } ?: tabs.firstOrNull()
     var showPicker by remember { mutableStateOf(false) }
     var showAddCustom by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<WebTab?>(null) }
@@ -102,7 +104,7 @@ fun WebAiScreen(vm: MainViewModel) {
     var menuFor by remember { mutableStateOf<WebTab?>(null) }
     val holders = remember { mutableStateMapOf<String, WebViewHolder>() }
     DisposableEffect(tabs) {
-        WebAiBridge.retainOnly(tabs.map { it.id }.toSet())
+        WebAiBridge.retainOnly(allTabs.map { it.id }.toSet())
         onDispose { }
     }
 

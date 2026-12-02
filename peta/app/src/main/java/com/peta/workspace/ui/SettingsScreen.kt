@@ -468,7 +468,7 @@ private fun ConnectorsPane(vm: MainViewModel, onBack: () -> Unit) {
         item {
             TextButton(onClick = onBack) { Text("‹ Settings", color = c.accent) }
             Text("Browse connectors", color = c.text, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-            Text("Connect apps — TSRK can then use them", color = c.subtext, fontSize = 12.sp)
+            Text("Browse integrations and their available setup", color = c.subtext, fontSize = 12.sp)
         }
         item {
             Row(
@@ -620,7 +620,9 @@ private fun ConnectorDetail(
         }
         when (conn.kind) {
             ConnectorKind.API_KEY -> {
-                item {
+                if (conn.id !in setOf("github", "notion", "canva", "stripe", "slack")) {
+                    item { Text("Integration not available yet.", color = c.subtext, fontSize = 13.sp) }
+                } else item {
                     CardBlock {
                         FieldLabel(conn.keyHint)
                         DialogField(key, { key = it }, conn.keyHint)
@@ -652,7 +654,7 @@ private fun ConnectorDetail(
                 item {
                     CardBlock {
                         Text(
-                            "This opens ${conn.name} in a Web AI tab. Sign in there once — after that TSRK can read and use it for you.",
+                            "Open ${conn.name} in a browser tab. Direct account integration is not available yet.",
                             color = c.subtext, fontSize = 12.sp
                         )
                         Spacer(Modifier.height(10.dp))
@@ -684,7 +686,7 @@ private fun ConnectorDetail(
                                 ConnectorStore.addCustomMcp(context, mcpName, mcpUrl, mcpToken)
                                 onChanged(); onBack()
                             },
-                            enabled = mcpName.isNotBlank() && mcpUrl.isNotBlank()
+                            enabled = mcpName.isNotBlank() && mcpUrl.startsWith("https://")
                         ) { Text("Add connector", color = c.accent, fontWeight = FontWeight.Bold, fontSize = 13.sp) }
                     }
                 }

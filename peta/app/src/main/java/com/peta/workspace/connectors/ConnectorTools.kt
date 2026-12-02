@@ -5,6 +5,8 @@ import com.peta.workspace.ai.ToolCallSpec
 import com.peta.workspace.ai.ToolSchema
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -229,7 +231,7 @@ object ConnectorTools {
 
     private fun post(url: String, token: String, json: String): String {
         val rb = Request.Builder().url(url)
-            .post(okhttp3.RequestBody.create(okhttp3.MediaType.parse("application/json"), json))
+            .post(json.toRequestBody("application/json".toMediaType()))
             .header("Authorization", "Bearer $token")
             .header("Notion-Version", "2022-06-28")
         http.newCall(rb.build()).execute().use { r ->

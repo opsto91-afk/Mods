@@ -6,6 +6,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import org.json.JSONArray
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 
@@ -43,14 +44,12 @@ object WebAiBridge {
 
     private val SNAPSHOT_JS = """
         (function(){
-          function clean(s){ return (s||'').replace(/[ \t]+/g,' ').replace(/\n\s*\n+/g,'\n').trim(); }
-          var els = document.querySelectorAll('[data-message-id], [data-testid*="message"], .markdown, [class*="prose"], article');
-          var texts = [];
-          els.forEach(function(e){ var t = clean(e.innerText); if(t && t.length > 20) texts.push(t); });
-          var stop = !!document.querySelector('button[aria-label*="Stop" i], button[data-testid*="stop" i], button[aria-label*="Cancel" i]');
-          var body = clean(document.body ? document.body.innerText : '');
-          var all = texts.join('\n---\n').substring(0, 16000);
-          return JSON.stringify({ stop: stop, all: all, tail: body.substring(Math.max(0, body.length - 8000)) });
+          var selectors = '[data-message-author-role="assistant"], [data-testid="assistant-message"], model-response, .model-response-text, [data-is-streaming], [class*="assistant-message"]';
+          var els = document.querySelectorAll(selectors);
+          var texts = Array.from(els).map(function(e){return (e.innerText || '').trim();}).filter(Boolean);
+          var stop = !!document.querySelector('button[aria-label*="Stop" i], button[data-testid*="stop" i]');
+          var body = (document.body ? document.body.innerText : '').trim();
+          return JSON.stringify({ stop: stop, all: texts.join('\n---\n').slice(-16000), tail: body.slice(-8000) });
         })()
     """.trimIndent()
 
@@ -85,9 +84,9 @@ object WebAiBridge {
     }
 
     private fun parseSnapshot(raw: String): Triple<Boolean, String, String> {
-        val clean = raw.trim().trim('"')
         return runCatching {
-            val o = JSONObject(clean)
+            val decoded = JSONArray("[$raw]").getString(0)
+            val o = JSONObject(decoded)
             Triple(o.optBoolean("stop"), o.optString("all"), o.optString("tail"))
         }.getOrDefault(Triple(false, "", ""))
     }
@@ -115,14 +114,18 @@ object WebAiBridge {
         var lastAll = ""
         var stableCount = 0
         var sawChange = false
+        var completed = false
         while (System.currentTimeMillis() < deadline) {
             delay(2000)
             val (stop, all, tail) = parseSnapshot(eval(wv, SNAPSHOT_JS))
-            val current = all.ifBlank { tail }
-            if (current != before) sawChange = true
+            val lower = tail.lowercase()
+            if (listOf("captcha", "verify you are human", "rate limit", "usage limit", "too many requests").any { lower.contains(it) })
+                return "ERROR: Web AI needs attention (captcha or limit). Open the tab or switch provider."
+            val current = all
+            if (current.isNotBlank() && current != before) sawChange = true
             if (sawChange && current == lastAll) {
                 stableCount++
-                if (stableCount >= 2 && !stop) break
+                if (stableCount >= 2 && !stop) { completed = true; break }
             } else {
                 stableCount = 0
             }
@@ -130,9 +133,9 @@ object WebAiBridge {
         }
         val answer = lastAll.trim()
         return when {
-            answer.isBlank() -> "ERROR: no answer received from the Web AI (timeout). The tab may be loading or blocked."
+            !completed || answer.isBlank() -> "ERROR: could not reliably detect an answer before timeout. Check the tab or switch provider."
             answer == before -> "ERROR: the Web AI did not answer. Check the tab for login or captcha."
-            else -> answer.take(16_000)
+            else -> answer.removePrefix(before).removePrefix("\n---\n").trim().take(16_000)
         }
     }
 }

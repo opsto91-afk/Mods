@@ -222,7 +222,7 @@ fun ChatScreen(vm: MainViewModel, onOpenDrawer: () -> Unit) {
                         onClick = { vm.setChatWebTab(null); showWebMenu = false },
                         trailingIcon = { if (chat?.webTabId == null) Icon(Icons.Filled.Check, null, tint = c.accent) }
                     )
-                    webTabs.forEach { t ->
+                    webTabs.filter { it.chatId == chat?.id || it.chatId == null }.forEach { t ->
                         DropdownMenuItem(
                             text = { Text(t.title, color = c.text) },
                             onClick = { vm.setChatWebTab(t.id); showWebMenu = false },

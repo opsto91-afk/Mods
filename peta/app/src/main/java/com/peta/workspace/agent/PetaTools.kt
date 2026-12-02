@@ -110,7 +110,11 @@ object PetaTools {
                 "web_ai_ask" -> {
                     val tabId = resolveWebTabId(c, chatId)
                         ?: return@runCatching "ERROR: no Web AI tab assigned to this chat and no tab open. Open Web AI, log in, and assign a tab to this chat."
-                    WebAiBridge.ask(tabId, a.getString("prompt"))
+                    WebAiBridge.ask(tabId, a.getString("prompt")).also { result ->
+                        if (result.startsWith("ERROR")) InboxStore.add(c, InboxItem(
+                            title = "Web AI needs attention", body = "$result Try another provider.", kind = "web_ai"
+                        ))
+                    }
                 }
                 "web_ai_read" -> {
                     val tabId = resolveWebTabId(c, chatId)

@@ -30,21 +30,26 @@ object SavedStore {
     fun dir(c: Context): File = File(PetaPaths.appRoot(c), "saved").apply { mkdirs() }
 
     private fun safeName(title: String, chatId: String): String {
-        val clean = title.trim().replace(Regex("[^A-Za-z0-9 _-]"), "").trim().take(60)
-        return (if (clean.isBlank()) "chat-" + chatId.take(8) else clean) + ".txt"
+        val clean = title.trim().replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().take(60)
+        return (if (clean.isBlank() || clean == "." || clean == "..") "Chat" else clean) + "-" + chatId.take(8)
     }
 
     fun sync(c: Context, chat: Chat) {
-        if (chat.messages.isEmpty()) return
+        if (chat.messages.none { it.bookmarked }) return
         runCatching {
             val d = dir(c)
             val name = safeName(chat.title, chat.id)
+            val folder = File(d, name)
+            d.listFiles().orEmpty().filter { it.isDirectory && it.name.endsWith("-" + chat.id.take(8)) && it != folder }.forEach { old ->
+                if (!folder.exists()) old.renameTo(folder)
+            }
+            folder.mkdirs()
             val sb = StringBuilder()
             sb.appendLine("Title: ${chat.title.ifBlank { "New chat" }}")
             sb.appendLine("Chat ID: ${chat.id}")
             sb.appendLine("Updated: ${SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.US).format(Date(chat.updatedAt))}")
             sb.appendLine("=".repeat(48))
-            chat.messages.forEach { m ->
+            chat.messages.filter { it.bookmarked }.forEach { m ->
                 val who = when (m.role) {
                     Role.USER -> "You"
                     Role.ASSISTANT -> m.modelTag.ifBlank { "TSRK" }
@@ -57,14 +62,14 @@ object SavedStore {
                 }
                 sb.appendLine(m.text)
             }
-            File(d, name).writeText(sb.toString())
+            File(folder, "Saved.txt").writeText(sb.toString())
         }
     }
 
     fun list(c: Context): List<SavedEntry> {
         val d = dir(c)
-        return d.listFiles().orEmpty()
-            .filter { it.extension == "txt" }
+        return d.listFiles().orEmpty().flatMap { f -> if (f.isDirectory) f.listFiles().orEmpty().toList() else listOf(f) }
+            .filter { it.isFile && it.extension == "txt" }
             .mapNotNull { f ->
                 runCatching {
                     val text = f.readText()
@@ -73,16 +78,25 @@ object SavedStore {
                     val chatId = text.lineSequence().firstOrNull { it.startsWith("Chat ID:") }
                         ?.removePrefix("Chat ID:")?.trim().orEmpty()
                     val count = text.lineSequence().count { it.startsWith("--- ") }
-                    SavedEntry(f.name, title, chatId, f.lastModified(), f.length(), count)
+                    SavedEntry(f.relativeTo(d).path, title, chatId, f.lastModified(), f.length(), count)
                 }.getOrNull()
             }
             .sortedByDescending { it.updatedAt }
     }
 
     fun read(c: Context, fileName: String): String =
-        runCatching { File(dir(c), fileName).readText() }.getOrDefault("(could not read file)")
+        runCatching {
+            val root = dir(c).canonicalFile
+            val f = File(root, fileName).canonicalFile
+            require(f.path.startsWith(root.path + File.separator))
+            f.readText()
+        }.getOrDefault("(could not read file)")
 
     fun delete(c: Context, fileName: String) {
-        File(dir(c), fileName).delete()
+        val root = dir(c).canonicalFile
+        val file = File(root, fileName).canonicalFile
+        require(file.path.startsWith(root.path + File.separator))
+        file.delete()
+        file.parentFile?.takeIf { it != root && it.listFiles().isNullOrEmpty() }?.delete()
     }
 }

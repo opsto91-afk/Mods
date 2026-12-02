@@ -93,7 +93,8 @@ data class WebTab(
     val title: String,
     val url: String,
     val createdAt: Long = System.currentTimeMillis(),
-    val pinned: Boolean = false
+    val pinned: Boolean = false,
+    val chatId: String? = null
 )
 
 object WebTabStore {
@@ -109,7 +110,8 @@ object WebTabStore {
                 WebTab(
                     o.optString("id", UUID.randomUUID().toString()),
                     o.optString("presetId"), o.optString("title"), o.optString("url"),
-                    o.optLong("createdAt"), o.optBoolean("pinned")
+                    o.optLong("createdAt"), o.optBoolean("pinned"),
+                    if (o.isNull("chatId")) null else o.optString("chatId").ifBlank { null }
                 )
             }
         }.getOrDefault(emptyList())
@@ -119,7 +121,7 @@ object WebTabStore {
         file(c).writeText(JSONArray(tabs.map { t ->
             JSONObject().apply {
                 put("id", t.id); put("presetId", t.presetId); put("title", t.title)
-                put("url", t.url); put("createdAt", t.createdAt); put("pinned", t.pinned)
+                put("url", t.url); put("createdAt", t.createdAt); put("pinned", t.pinned); put("chatId", t.chatId ?: JSONObject.NULL)
             }
         }).toString())
     }
