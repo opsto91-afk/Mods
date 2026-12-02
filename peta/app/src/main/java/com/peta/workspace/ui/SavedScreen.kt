@@ -1,5 +1,6 @@
 package com.peta.workspace.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -55,6 +56,7 @@ fun SavedScreen(vm: MainViewModel) {
     val saved by vm.saved.collectAsState()
     var opened by remember { mutableStateOf<SavedEntry?>(null) }
 
+    BackHandler(enabled = opened != null) { opened = null }
     if (opened != null) {
         SavedDetail(
             vm = vm,

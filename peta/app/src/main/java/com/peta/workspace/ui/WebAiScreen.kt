@@ -42,6 +42,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.Close
@@ -70,6 +71,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
@@ -89,7 +91,7 @@ import com.peta.workspace.web.WebTab
 private class WebViewHolder(val webView: WebView, var loadedUrl: String = "")
 
 @Composable
-fun WebAiScreen(vm: MainViewModel) {
+fun WebAiScreen(vm: MainViewModel, onOpenDrawer: () -> Unit, visible: Boolean, modifier: Modifier = Modifier) {
     val c = LocalPetaColors.current
     val allTabs by vm.webTabs.collectAsState()
     val chat by vm.current.collectAsState()
@@ -103,9 +105,19 @@ fun WebAiScreen(vm: MainViewModel) {
     var renameText by remember { mutableStateOf("") }
     var menuFor by remember { mutableStateOf<WebTab?>(null) }
     val holders = remember { mutableStateMapOf<String, WebViewHolder>() }
-    DisposableEffect(tabs) {
-        WebAiBridge.retainOnly(allTabs.map { it.id }.toSet())
+    DisposableEffect(allTabs) {
+        val ids = allTabs.map { it.id }.toSet()
+        holders.keys.toList().filter { it !in ids }.forEach { id ->
+            holders.remove(id)?.let { WebAiBridge.unregister(id, it.webView); it.webView.destroy() }
+        }
+        WebAiBridge.retainOnly(ids)
         onDispose { }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            holders.forEach { (id, holder) -> WebAiBridge.unregister(id, holder.webView); holder.webView.destroy() }
+            holders.clear()
+        }
     }
 
     if (showPicker) {
@@ -148,12 +160,15 @@ fun WebAiScreen(vm: MainViewModel) {
         )
     }
 
-    Column(Modifier.fillMaxSize().background(c.bg)) {
+    Column(modifier.background(c.bg)) {
         // Tab strip
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            IconButton(onClick = onOpenDrawer, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.Filled.Menu, "Menu", tint = c.text)
+            }
             tabs.forEach { tab ->
                 val selected = tab.id == activeId
                 Row(
@@ -193,15 +208,20 @@ fun WebAiScreen(vm: MainViewModel) {
                 Spacer(Modifier.height(16.dp))
                 TextButton(onClick = { showPicker = true }) { Text("+ Add Web AI", color = c.accent) }
             }
-        } else {
-            key(active.id) { WebSessionView(vm, active, holders) }
+        }
+        // All opened views stay attached; only the selected tab is visible and handles Back.
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            allTabs.sortedBy { it.id == active?.id }.forEach { item ->
+                val shown = active?.id == item.id && visible
+                key(item.id) { WebSessionView(vm, item, holders, shown, Modifier.fillMaxSize().alpha(if (shown) 1f else 0f)) }
+            }
         }
     }
 }
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun WebSessionView(vm: MainViewModel, tab: WebTab, holders: MutableMap<String, WebViewHolder>) {
+private fun WebSessionView(vm: MainViewModel, tab: WebTab, holders: MutableMap<String, WebViewHolder>, visible: Boolean, modifier: Modifier = Modifier) {
     val c = LocalPetaColors.current
     val context = LocalContext.current
     var progress by remember { mutableStateOf(0) }
@@ -315,9 +335,9 @@ private fun WebSessionView(vm: MainViewModel, tab: WebTab, holders: MutableMap<S
         onDispose { }
     }
 
-    BackHandler(enabled = canGoBack) { holder.webView.goBack() }
+    BackHandler(enabled = visible && canGoBack) { holder.webView.goBack() }
 
-    Column(Modifier.fillMaxSize()) {
+    Column(modifier) {
         // Browser bar
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
@@ -342,7 +362,7 @@ private fun WebSessionView(vm: MainViewModel, tab: WebTab, holders: MutableMap<S
                 }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, modifier = Modifier.background(c.surface)) {
                     DropdownMenuItem(
-                        text = { Text("Send page to Peta", color = c.text) },
+                        text = { Text("Send page to TSRK", color = c.text) },
                         onClick = {
                             menu = false
                             holder.webView.evaluateJavascript(

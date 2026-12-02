@@ -1,5 +1,6 @@
 package com.peta.workspace.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -62,6 +63,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -79,6 +81,7 @@ fun PetaRoot(vm: MainViewModel) {
     val chats by vm.chats.collectAsState()
     val inbox by vm.inbox.collectAsState()
     val approval by vm.approval.collectAsState()
+    val navHistory by vm.navHistory.collectAsState()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
@@ -115,6 +118,11 @@ fun PetaRoot(vm: MainViewModel) {
             dismissButton = { TextButton(onClick = { vm.answerApproval(false) }) { Text("Deny") } }
         )
     }
+    BackHandler(enabled = drawerState.isOpen || navHistory.isNotEmpty() || tab != MainTab.CHAT) {
+        if (drawerState.isOpen) scope.launch { drawerState.close() }
+        else if (navHistory.isNotEmpty()) vm.goBack()
+        else vm.selectTab(MainTab.CHAT, recordHistory = false)
+    }
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
@@ -147,30 +155,30 @@ fun PetaRoot(vm: MainViewModel) {
             snackbarHost = { SnackbarHost(snackbar) }
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) {
-                Column(Modifier.fillMaxSize()) {
-                if (tab != MainTab.CHAT) {
-                    IconButton(onClick = { scope.launch { drawerState.open() } }, modifier = Modifier.size(40.dp)) {
-                        Icon(Icons.Filled.Menu, "Menu", tint = c.text)
+                // Keep the WebViews mounted across navigation so a logged-in tab can answer chat.
+                WebAiScreen(vm, onOpenDrawer = { scope.launch { drawerState.open() } },
+                    visible = tab == MainTab.WEB, modifier = Modifier.fillMaxSize().alpha(if (tab == MainTab.WEB) 1f else 0f))
+                if (tab != MainTab.WEB) {
+                    Column(Modifier.fillMaxSize().background(c.bg)) {
+                        if (tab != MainTab.CHAT && tab != MainTab.TOOLS) {
+                            IconButton(onClick = { scope.launch { drawerState.open() } }, modifier = Modifier.size(40.dp)) {
+                                Icon(Icons.Filled.Menu, "Menu", tint = c.text)
+                            }
+                        }
+                        AnimatedContent(targetState = tab, transitionSpec = {
+                            fadeIn(tween(160)) togetherWith fadeOut(tween(110))
+                        }, label = "tab") { t ->
+                            when (t) {
+                                MainTab.CHAT -> ChatScreen(vm, onOpenDrawer = { scope.launch { drawerState.open() } })
+                                MainTab.TOOLS -> ToolsScreen(vm, onOpenDrawer = { scope.launch { drawerState.open() } })
+                                MainTab.PROJECTS -> ProjectsScreen(vm)
+                                MainTab.SAVED -> SavedScreen(vm)
+                                MainTab.INBOX -> InboxScreen(vm)
+                                MainTab.SETTINGS -> SettingsScreen(vm)
+                                MainTab.WEB -> Box(Modifier.fillMaxSize())
+                            }
+                        }
                     }
-                }
-                AnimatedContent(
-                    targetState = tab,
-                    transitionSpec = {
-                        (fadeIn(tween(160)) + slideInHorizontally(animationSpec = tween(160), initialOffsetX = { it / 5 })) togetherWith
-                            (fadeOut(tween(110)) + slideOutHorizontally(animationSpec = tween(110), targetOffsetX = { -it / 5 }))
-                    },
-                    label = "tab"
-                ) { t ->
-                    when (t) {
-                        MainTab.CHAT -> ChatScreen(vm, onOpenDrawer = { scope.launch { drawerState.open() } })
-                        MainTab.WEB -> WebAiScreen(vm)
-                        MainTab.PROJECTS -> ProjectsScreen(vm)
-                        MainTab.TOOLS -> ToolsScreen(vm)
-                        MainTab.SAVED -> SavedScreen(vm)
-                        MainTab.INBOX -> InboxScreen(vm)
-                        MainTab.SETTINGS -> SettingsScreen(vm)
-                    }
-                }
                 }
             }
         }

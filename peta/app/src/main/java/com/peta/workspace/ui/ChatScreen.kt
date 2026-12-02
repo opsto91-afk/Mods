@@ -114,6 +114,7 @@ fun ChatScreen(vm: MainViewModel, onOpenDrawer: () -> Unit) {
     val draft by vm.draft.collectAsState()
     val attachments by vm.attachments.collectAsState()
     val settings by vm.aiSettings.collectAsState()
+    val researchMode by vm.researchMode.collectAsState()
     val listState = rememberLazyListState()
     val context = LocalContext.current
     var showModelMenu by remember { mutableStateOf(false) }
@@ -177,7 +178,7 @@ fun ChatScreen(vm: MainViewModel, onOpenDrawer: () -> Unit) {
                     Box(Modifier.size(6.dp).background(if (busy) c.green else c.subtext, CircleShape))
                     Spacer(Modifier.width(5.dp))
                     Text(
-                        if (busy) "Working" else "${settings.preset.name} · ${settings.model}",
+                        if (busy) "Working" else chat?.directWebTabId?.let { id -> webTabs.firstOrNull { it.id == id }?.title?.plus(" · Web") } ?: "${settings.preset.name} · ${settings.model}",
                         color = c.subtext, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -218,15 +219,15 @@ fun ChatScreen(vm: MainViewModel, onOpenDrawer: () -> Unit) {
                     modifier = Modifier.background(c.surface)
                 ) {
                     DropdownMenuItem(
-                        text = { Text("No Web AI", color = c.text) },
-                        onClick = { vm.setChatWebTab(null); showWebMenu = false },
-                        trailingIcon = { if (chat?.webTabId == null) Icon(Icons.Filled.Check, null, tint = c.accent) }
+                        text = { Text("API chat", color = c.text) },
+                        onClick = { vm.setDirectWebTab(null); showWebMenu = false },
+                        trailingIcon = { if (chat?.directWebTabId == null) Icon(Icons.Filled.Check, null, tint = c.accent) }
                     )
                     webTabs.filter { it.chatId == chat?.id || it.chatId == null }.forEach { t ->
                         DropdownMenuItem(
-                            text = { Text(t.title, color = c.text) },
-                            onClick = { vm.setChatWebTab(t.id); showWebMenu = false },
-                            trailingIcon = { if (t.id == chat?.webTabId) Icon(Icons.Filled.Check, null, tint = c.accent) }
+                            text = { Text("Direct: ${t.title}", color = c.text) },
+                            onClick = { vm.setDirectWebTab(t.id); showWebMenu = false },
+                            trailingIcon = { if (t.id == chat?.directWebTabId) Icon(Icons.Filled.Check, null, tint = c.accent) }
                         )
                     }
                     DropdownMenuItem(
@@ -277,6 +278,14 @@ fun ChatScreen(vm: MainViewModel, onOpenDrawer: () -> Unit) {
             }
         }
 
+        if (chat?.directWebTabId == null) {
+            Row(Modifier.fillMaxWidth().padding(start = 14.dp, bottom = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                listOf("Chat", "Search", "Deep research").forEach { mode ->
+                    Text(mode, color = if (researchMode == mode) c.accent else c.subtext, fontSize = 12.sp,
+                        modifier = Modifier.clickable { vm.setResearchMode(mode) }.padding(end = 16.dp, top = 6.dp, bottom = 6.dp))
+                }
+            }
+        }
         // Composer
         Composer(
             draft = draft,

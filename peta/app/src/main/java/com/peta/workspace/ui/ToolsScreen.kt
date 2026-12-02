@@ -35,6 +35,8 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Menu
+import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.AlertDialog
@@ -65,11 +67,12 @@ import com.peta.workspace.terminal.ShellExecutor
 import com.peta.workspace.ui.theme.LocalPetaColors
 
 @Composable
-fun ToolsScreen(vm: MainViewModel) {
+fun ToolsScreen(vm: MainViewModel, onOpenDrawer: () -> Unit) {
     val c = LocalPetaColors.current
     var section by remember { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize().background(c.bg)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onOpenDrawer) { Icon(Icons.Filled.Menu, "Menu", tint = c.text) }
             listOf("Files", "Terminal", "Timers").forEachIndexed { i, label ->
                 val sel = section == i
                 Text(
@@ -117,6 +120,9 @@ private fun FilesPane(vm: MainViewModel) {
         if (uri != null) vm.setWorkspaceFolder(uri)
     }
     LaunchedEffect(Unit) { vm.refreshFiles() }
+    BackHandler(enabled = opened != null || folder.isNotBlank()) {
+        if (opened != null) vm.closeFile() else vm.refreshFiles(folder.substringBeforeLast('/', ""))
+    }
 
     if (showNewFolder) {
         var name by remember { mutableStateOf("") }

@@ -57,6 +57,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _tab = MutableStateFlow(MainTab.CHAT)
     val tab: StateFlow<MainTab> = _tab.asStateFlow()
 
+    private val _navHistory = MutableStateFlow<List<MainTab>>(emptyList())
+    val navHistory: StateFlow<List<MainTab>> = _navHistory.asStateFlow()
+    fun goBack() {
+        val previous = _navHistory.value.lastOrNull() ?: return
+        _navHistory.value = _navHistory.value.dropLast(1)
+        selectTab(previous, recordHistory = false)
+    }
+
     private val _toast = MutableStateFlow<String?>(null)
     val toast: StateFlow<String?> = _toast.asStateFlow()
 
@@ -65,6 +73,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _current = MutableStateFlow<Chat?>(null)
     val current: StateFlow<Chat?> = _current.asStateFlow()
+
+    private val _researchMode = MutableStateFlow("Chat")
+    val researchMode: StateFlow<String> = _researchMode.asStateFlow()
+    fun setResearchMode(mode: String) { if (mode in listOf("Chat", "Search", "Deep research")) _researchMode.value = mode }
 
     private val _draft = MutableStateFlow("")
     val draft: StateFlow<String> = _draft.asStateFlow()
@@ -161,7 +173,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _aiSettings.value = AiSettingsStore.load(c)
     }
 
-    fun selectTab(t: MainTab) {
+    fun selectTab(t: MainTab, recordHistory: Boolean = true) {
+        if (recordHistory && t != _tab.value) _navHistory.value = (_navHistory.value + _tab.value).takeLast(20)
         _tab.value = t
         when (t) {
             MainTab.CHAT -> _chats.value = ChatStore.list(c)
@@ -190,13 +203,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _current.value = chat
         _activeWebTab.value = null
         _chats.value = ChatStore.list(c)
-        _tab.value = MainTab.CHAT
+        selectTab(MainTab.CHAT)
     }
 
     fun openChat(id: String) {
         ChatStore.get(c, id)?.let { _current.value = it }
         _activeWebTab.value = _webTabs.value.firstOrNull { it.chatId == id }?.id
-        _tab.value = MainTab.CHAT
+        selectTab(MainTab.CHAT)
     }
 
     fun deleteChat(id: String) {
@@ -240,6 +253,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val chat = _current.value ?: return
         if (text.isBlank() && _attachments.value.isEmpty()) return
         if (_busy.value) return
+        val directTab = chat.directWebTabId?.let { id -> _webTabs.value.firstOrNull { it.id == id && (it.chatId == null || it.chatId == chat.id) } }
+        if (chat.directWebTabId != null && directTab == null) { toast("Web AI tab not found — choose another tab"); return }
+        if (directTab != null && _attachments.value.isNotEmpty()) { toast("Direct Web AI chat supports text only; upload files in the Web AI tab") ; return }
+        if (directTab != null && text.isBlank()) return
+        val research = _researchMode.value
         val atts = _attachments.value.map { com.peta.workspace.data.Attachment(name = it.name, mimeType = it.mimeType, path = it.path, size = it.size) }
         val userMsg = Message(role = Role.USER, text = text, attachments = atts)
         val base = chat.copy(
@@ -258,35 +276,59 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             } else "Attachment ${a.name} (${a.mimeType}, ${a.size} bytes): binary content is not sent to the model. Tell the user you cannot see or hear it."
         }
         agentJob?.cancel()
+        _busy.value = true
         agentJob = viewModelScope.launch(Dispatchers.IO) {
-            _busy.value = true
             _liveText.value = ""
             _liveTools.value = emptyList()
-            val settings = AiSettingsStore.load(c)
-            val result = AgentEngine.run(c, base.copy(messages = chat.messages), text, fileContext, settings, object : AgentEngine.Listener {
-                override fun onUpdate(text: String, tools: List<ToolActivity>, step: Int) {
-                    _liveText.value = text
-                    _liveTools.value = tools
+            try {
+                val settings = AiSettingsStore.load(c)
+                val result = if (directTab != null) {
+                    _liveText.value = "Waiting for ${directTab.title}…"
+                    val answer = com.peta.workspace.web.WebAiBridge.ask(directTab.id, text)
+                    if (answer.startsWith("ERROR")) {
+                        InboxStore.add(c, InboxItem(title = "${directTab.title} needs attention", body = answer, kind = "web_ai"))
+                        _inbox.value = InboxStore.list(c)
+                    }
+                    AgentEngine.Result(answer, emptyList(), error = answer.startsWith("ERROR"))
+                } else {
+                    val researchContext = if (research == "Chat") "" else {
+                        _liveText.value = if (research == "Search") "Searching the web…" else "Researching sources…"
+                        com.peta.workspace.agent.ResearchEngine.collect(text, research == "Deep research", settings)
+                    }
+                    val contextText = listOf(fileContext, researchContext).filter { it.isNotBlank() }.joinToString("\n\n")
+                    AgentEngine.run(c, base.copy(messages = chat.messages), text, contextText, settings, object : AgentEngine.Listener {
+                        override fun onUpdate(text: String, tools: List<ToolActivity>, step: Int) {
+                            _liveText.value = text
+                            _liveTools.value = tools
+                        }
+                        override suspend fun approve(call: com.peta.workspace.ai.ToolCallSpec): Boolean {
+                            val response = CompletableDeferred<Boolean>()
+                            approvalResult = response
+                            _approval.value = ToolApproval(com.peta.workspace.agent.PetaTools.summarize(call.name, call.args), call.args.toString(2).take(3000))
+                            return try { withTimeoutOrNull(120_000) { response.await() } ?: false }
+                            finally { _approval.value = null; approvalResult = null }
+                        }
+                    })
                 }
-                override suspend fun approve(call: com.peta.workspace.ai.ToolCallSpec): Boolean {
-                    val response = CompletableDeferred<Boolean>()
-                    approvalResult = response
-                    _approval.value = ToolApproval(com.peta.workspace.agent.PetaTools.summarize(call.name, call.args), call.args.toString(2).take(3000))
-                    return try { withTimeoutOrNull(120_000) { response.await() } ?: false }
-                    finally { _approval.value = null; approvalResult = null }
+                val assistant = Message(role = Role.ASSISTANT, text = result.text, toolCalls = result.tools,
+                    modelTag = directTab?.let { "${it.title} · Web" } ?: "${settings.preset.name} · ${settings.model}",
+                    webSource = directTab?.url)
+                val latest = ChatStore.get(c, base.id) ?: return@launch
+                val saved = persist(latest.copy(messages = latest.messages + assistant))
+                if (_current.value?.id == base.id) _current.value = saved
+                _chats.value = ChatStore.list(c)
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) {
+                val latest = ChatStore.get(c, base.id)
+                if (latest != null) {
+                    val saved = persist(latest.copy(messages = latest.messages + Message(role = Role.ASSISTANT, text = "Error: ${e.message ?: "Could not complete request"}")))
+                    if (_current.value?.id == base.id) _current.value = saved
                 }
-            })
-            val assistant = Message(
-                role = Role.ASSISTANT, text = result.text, toolCalls = result.tools,
-                modelTag = "${settings.preset.name} · ${settings.model}"
-            )
-            val latest = ChatStore.get(c, base.id) ?: return@launch
-            val saved = persist(latest.copy(messages = latest.messages + assistant))
-            if (_current.value?.id == base.id) _current.value = saved
-            _chats.value = ChatStore.list(c)
-            _busy.value = false
-            _liveText.value = ""
-            _liveTools.value = emptyList()
+            } finally {
+                _busy.value = false
+                _liveText.value = ""
+                _liveTools.value = emptyList()
+            }
         }
     }
 
@@ -371,14 +413,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _webTabs.value = list
         WebTabStore.save(c, list)
         _activeWebTab.value = tab.id
-        _tab.value = MainTab.WEB
+        selectTab(MainTab.WEB)
     }
 
     fun sendWebPageToAgent(title: String, url: String, text: String) {
         val chat = _current.value ?: ChatStore.newChat(c).also { _current.value = it }
         val prompt = "Web AI page: $title\nURL: $url\n\nContent:\n${text.take(14_000)}\n\nSummarize this and tell me the useful result."
         _draft.value = prompt
-        _tab.value = MainTab.CHAT
+        selectTab(MainTab.CHAT)
         toast("Page added to chat")
     }
 
@@ -537,6 +579,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _current.value = persist(chat.copy(webTabId = tabId))
         val tab = _webTabs.value.firstOrNull { it.id == tabId }
         toast(if (tab != null) "Web AI: ${tab.title}" else "Web AI: none")
+    }
+
+    fun setDirectWebTab(tabId: String?) {
+        val chat = _current.value ?: return
+        if (tabId != null && _webTabs.value.none { it.id == tabId && (it.chatId == null || it.chatId == chat.id) }) return
+        _current.value = persist(chat.copy(directWebTabId = tabId))
+        if (tabId != null) _researchMode.value = "Chat"
+        toast(if (tabId == null) "API chat" else "Direct Web AI chat")
     }
 
     // ---------- Saved ----------

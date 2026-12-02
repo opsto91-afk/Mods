@@ -4,138 +4,139 @@ import android.webkit.WebView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
+import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 
-/**
- * Two-way bridge between the API chat agent and open Web AI tabs.
- * The Web AI screen registers its WebView here; agent tools then inject
- * JavaScript to type a prompt, press send, wait for the answer and read it back.
- */
+/** WebViews belong to the activity and remain mounted while chat is open. */
 object WebAiBridge {
     private val views = ConcurrentHashMap<String, WebView>()
+    private val locks = ConcurrentHashMap<String, Mutex>()
 
-    fun register(tabId: String, webView: WebView) {
-        views[tabId] = webView
+    fun register(tabId: String, webView: WebView) { views[tabId] = webView }
+    fun unregister(tabId: String, webView: WebView? = null) {
+        if (webView == null) views.remove(tabId) else views.remove(tabId, webView)
     }
+    fun isOpen(tabId: String) = views.containsKey(tabId)
+    fun retainOnly(ids: Set<String>) { views.keys.retainAll(ids) }
 
-    fun unregister(tabId: String) {
-        views.remove(tabId)
-    }
-
-    fun isOpen(tabId: String): Boolean = views.containsKey(tabId)
-
-    fun retainOnly(ids: Set<String>) {
-        views.keys.retainAll(ids)
-    }
-
-    private suspend fun eval(webView: WebView, js: String): String = withContext(Dispatchers.Main) {
-        suspendCancellableCoroutine { cont ->
-            webView.post {
-                webView.evaluateJavascript(js) { result ->
-                    if (cont.isActive) cont.resume(result ?: "")
-                }
+    private suspend fun eval(view: WebView, js: String): String = withTimeout(12_000) {
+        withContext(Dispatchers.Main) {
+            suspendCancellableCoroutine { cont ->
+                // Already on the main thread: View.post on a detached view can wait forever.
+                view.evaluateJavascript(js) { if (cont.isActive) cont.resume(it ?: "null") }
             }
         }
     }
 
-    private val SNAPSHOT_JS = """
+    // Prefer assistant-specific nodes. Never treat the whole page or the user's prompt as an answer.
+    private val snapshotJs = """
         (function(){
-          var selectors = '[data-message-author-role="assistant"], [data-testid="assistant-message"], model-response, .model-response-text, [data-is-streaming], [class*="assistant-message"]';
-          var els = document.querySelectorAll(selectors);
-          var texts = Array.from(els).map(function(e){return (e.innerText || '').trim();}).filter(Boolean);
-          var stop = !!document.querySelector('button[aria-label*="Stop" i], button[data-testid*="stop" i]');
-          var body = (document.body ? document.body.innerText : '').trim();
-          return JSON.stringify({ stop: stop, all: texts.join('\n---\n').slice(-16000), tail: body.slice(-8000) });
+          var body = document.body ? (document.body.innerText || '') : '';
+          var url = location.href.toLowerCase();
+          var login = !!document.querySelector('input[type=password]') || /\/(sign[_-]?in|login)([/?#]|${'$'})/.test(url);
+          var blocked = /captcha|verify you are human|rate limit|usage limit|message limit|too many requests/i.test(body);
+          var selector = '.ds-message .ds-markdown, [data-message-author-role="assistant"], [data-message-role="assistant"], [data-role="assistant"], [data-testid="assistant-message"], model-response, .model-response-text, [class*="assistant-message"]';
+          var nodes = Array.from(document.querySelectorAll(selector)).filter(function(e){
+            return !e.closest('.ds-think-content') && !e.querySelector(selector);
+          });
+          var answers = nodes.map(function(e){return (e.innerText || '').trim();}).filter(Boolean);
+          var stop = !!document.querySelector('button[aria-label*="stop" i], button[data-testid*="stop" i], [role="button"][aria-label*="stop" i]');
+          return JSON.stringify({login:login, blocked:blocked, stop:stop, answers:answers});
         })()
     """.trimIndent()
 
-    private fun sendJs(prompt: String): String {
-        val quoted = JSONObject.quote(prompt)
-        return """
+    private fun insertJs(prompt: String): String = """
         (function(){
-          var prompt = $quoted;
-          var input = document.querySelector('textarea:not([disabled])')
-            || document.querySelector('[contenteditable="true"]')
-            || document.querySelector('input[type="text"]:not([disabled])');
-          if(!input) return 'NO_INPUT';
+          if (document.querySelector('input[type=password]') || /\/(sign[_-]?in|login)([/?#]|${'$'})/i.test(location.href)) return 'LOGIN';
+          var input = document.querySelector('textarea:not([disabled])') || document.querySelector('[contenteditable="true"][role="textbox"]') || document.querySelector('[contenteditable="true"]');
+          if (!input) return 'NO_INPUT';
           input.focus();
-          if(input.isContentEditable){
+          var text = ${JSONObject.quote(prompt)};
+          if (input.isContentEditable) {
             document.execCommand('selectAll', false, null);
-            document.execCommand('insertText', false, prompt);
+            document.execCommand('insertText', false, text);
+            input.dispatchEvent(new Event('input', {bubbles:true}));
           } else {
-            var proto = input.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
-            var desc = Object.getOwnPropertyDescriptor(proto, 'value');
-            if(desc && desc.set) desc.set.call(input, prompt); else input.value = prompt;
+            var setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+            setter.call(input, text);
             input.dispatchEvent(new Event('input', {bubbles:true}));
             input.dispatchEvent(new Event('change', {bubbles:true}));
           }
-          var btn = document.querySelector('button[type="submit"]:not([disabled])')
-            || document.querySelector('button[aria-label*="Send" i]:not([disabled])')
-            || document.querySelector('button[data-testid="send-button"]:not([disabled])');
-          if(btn){ btn.click(); return 'SENT'; }
+          return 'INSERTED';
+        })()
+    """.trimIndent()
+
+    private val sendJs = """
+        (function(){
+          var input = document.querySelector('textarea:not([disabled])') || document.querySelector('[contenteditable="true"][role="textbox"]') || document.querySelector('[contenteditable="true"]');
+          if (!input) return 'NO_INPUT';
+          var button = document.querySelector('button[type="submit"]:not([disabled]), button[aria-label*="send" i]:not([disabled]), button[data-testid*="send" i]:not([disabled]), [role="button"].ds-button--primary.ds-button--circle:not(.ds-button--disabled)');
+          if (button) { button.click(); return 'CLICKED'; }
           input.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', code:'Enter', keyCode:13, which:13, bubbles:true}));
           return 'ENTER';
         })()
-        """.trimIndent()
+    """.trimIndent()
+
+    private data class Snapshot(val login: Boolean, val blocked: Boolean, val stop: Boolean, val answers: List<String>)
+    private fun snapshot(raw: String): Snapshot {
+        val json = JSONObject(JSONArray("[$raw]").getString(0))
+        val a = json.optJSONArray("answers") ?: JSONArray()
+        return Snapshot(json.optBoolean("login"), json.optBoolean("blocked"), json.optBoolean("stop"), List(a.length()) { a.optString(it) })
+    }
+    private fun decode(raw: String): String = JSONArray("[$raw]").optString(0)
+    private fun problem(s: Snapshot): String? = when {
+        s.login -> "ERROR: Sign in to this Web AI tab first."
+        s.blocked -> "ERROR: Web AI needs attention (captcha or usage limit). Open the tab or switch provider."
+        else -> null
     }
 
-    private fun parseSnapshot(raw: String): Triple<Boolean, String, String> {
-        return runCatching {
-            val decoded = JSONArray("[$raw]").getString(0)
-            val o = JSONObject(decoded)
-            Triple(o.optBoolean("stop"), o.optString("all"), o.optString("tail"))
-        }.getOrDefault(Triple(false, "", ""))
-    }
-
-    /** Read the current visible page text of an open tab. */
     suspend fun readPage(tabId: String): String {
-        val wv = views[tabId] ?: return "ERROR: Web AI tab is not open. Open the Web AI tab first and log in."
-        val (_, _, tail) = parseSnapshot(eval(wv, SNAPSHOT_JS))
-        return tail.ifBlank { "ERROR: could not read page" }
+        val view = views[tabId] ?: return "ERROR: Web AI tab is not loaded. Open it first."
+        return try {
+            val s = snapshot(eval(view, snapshotJs))
+            problem(s) ?: s.answers.lastOrNull() ?: "ERROR: No assistant answer found."
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) { "ERROR: Could not read Web AI: ${e.message}" }
     }
 
-    /**
-     * Send [prompt] into the Web AI tab, wait for the answer to finish
-     * streaming, and return the answer text.
-     */
     suspend fun ask(tabId: String, prompt: String, timeoutMs: Long = 120_000): String {
-        val wv = views[tabId]
-            ?: return "ERROR: Web AI tab is not open. Open the Web AI tab first and log in, then ask again."
-        val before = parseSnapshot(eval(wv, SNAPSHOT_JS)).second
-        val status = eval(wv, sendJs(prompt)).trim().trim('"')
-        if (status == "NO_INPUT") {
-            return "ERROR: no message box found on this page. The tab may not be logged in or may show a captcha. Open the tab and check."
-        }
-        val deadline = System.currentTimeMillis() + timeoutMs
-        var lastAll = ""
-        var stableCount = 0
-        var sawChange = false
-        var completed = false
-        while (System.currentTimeMillis() < deadline) {
-            delay(2000)
-            val (stop, all, tail) = parseSnapshot(eval(wv, SNAPSHOT_JS))
-            val lower = tail.lowercase()
-            if (listOf("captcha", "verify you are human", "rate limit", "usage limit", "too many requests").any { lower.contains(it) })
-                return "ERROR: Web AI needs attention (captcha or limit). Open the tab or switch provider."
-            val current = all
-            if (current.isNotBlank() && current != before) sawChange = true
-            if (sawChange && current == lastAll) {
-                stableCount++
-                if (stableCount >= 2 && !stop) { completed = true; break }
-            } else {
-                stableCount = 0
-            }
-            lastAll = current
-        }
-        val answer = lastAll.trim()
-        return when {
-            !completed || answer.isBlank() -> "ERROR: could not reliably detect an answer before timeout. Check the tab or switch provider."
-            answer == before -> "ERROR: the Web AI did not answer. Check the tab for login or captcha."
-            else -> answer.removePrefix(before).removePrefix("\n---\n").trim().take(16_000)
+        val lock = locks.getOrPut(tabId) { Mutex() }
+        return lock.withLock {
+            val view = views[tabId] ?: return@withLock "ERROR: Web AI tab is not loaded. Open it first."
+            try {
+                val before = snapshot(eval(view, snapshotJs))
+                problem(before)?.let { return@withLock it }
+                when (decode(eval(view, insertJs(prompt)))) {
+                    "LOGIN" -> return@withLock "ERROR: Sign in to this Web AI tab first."
+                    "NO_INPUT" -> return@withLock "ERROR: Message box not found. Open the tab and check it."
+                }
+                delay(400) // Allow reactive frontends to enable the send control.
+                if (decode(eval(view, sendJs)) == "NO_INPUT") return@withLock "ERROR: Message box disappeared before sending."
+                val deadline = System.currentTimeMillis() + timeoutMs
+                var last = ""
+                var stable = 0
+                while (System.currentTimeMillis() < deadline) {
+                    delay(1500)
+                    if (views[tabId] !== view) return@withLock "ERROR: Web AI tab was closed."
+                    val state = snapshot(eval(view, snapshotJs))
+                    problem(state)?.let { return@withLock it }
+                    val answer = state.answers.lastOrNull().orEmpty()
+                    val changed = answer.isNotBlank() && (state.answers.size > before.answers.size || answer != before.answers.lastOrNull().orEmpty())
+                    if (changed && answer == last && !state.stop) stable++ else stable = 0
+                    last = answer
+                    if (stable >= 4) return@withLock answer.take(16_000)
+                }
+                "ERROR: No complete answer detected. Check the Web AI tab; the message may already have been sent."
+            } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                "ERROR: Web AI stopped responding. Open the tab and try again."
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { "ERROR: Web AI could not be read: ${e.message}" }
         }
     }
 }

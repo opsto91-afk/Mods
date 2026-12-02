@@ -1,5 +1,6 @@
 package com.peta.workspace.ui
 
+import androidx.activity.compose.BackHandler
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -86,6 +87,7 @@ import com.peta.workspace.ui.theme.LocalPetaColors
 fun SettingsScreen(vm: MainViewModel) {
     val c = LocalPetaColors.current
     var section by remember { mutableStateOf("home") }
+    BackHandler(enabled = section != "home") { section = "home" }
 
     when (section) {
         "providers" -> ProviderSettings(vm, onBack = { section = "home" })
@@ -122,7 +124,7 @@ private fun SettingsHome(vm: MainViewModel, onOpen: (String) -> Unit) {
         item { SettingRow("General", "Theme, behavior, workspace, privacy") { onOpen("general") } }
         item {
             Spacer(Modifier.height(12.dp))
-            Text("TSRK 1.1.0", color = c.subtext, fontSize = 11.sp)
+            Text("TSRK 1.2.0", color = c.subtext, fontSize = 11.sp)
         }
     }
 }

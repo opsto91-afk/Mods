@@ -12,11 +12,16 @@ permissions:
 
 jobs:
   build-apk:
-    if: github.event_name == 'push' && !contains(github.event.head_commit.message, '[skip apk]')
+    if: github.event_name == 'workflow_dispatch' || !contains(github.event.head_commit.message, '[skip apk]')
     name: Build TSRK arm64 APK
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Test Web AI bridge fixtures
+        run: |
+          npm install --prefix "$RUNNER_TEMP/tsrk-jsdom" jsdom@24 --no-audit --no-fund
+          NODE_PATH="$RUNNER_TEMP/tsrk-jsdom/node_modules" node peta/tests/web_bridge_fixture.cjs
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -63,25 +68,12 @@ jobs:
           path: peta/dist/TSRK-v1-arm64.apk
           if-no-files-found: error
 
-  publish-verified:
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      actions: read
-    steps:
-      - name: Download verified APK
-        uses: actions/download-artifact@v4
-        with:
-          name: TSRK-v1-arm64
-          path: apk
-          run-id: 46957503333
-          github-token: ${{ github.token }}
-      - name: Publish APK
+
+      - name: Publish verified APK to prepared release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          if [ ! -s apk/TSRK-v1-arm64.apk ]; then echo "::error::APK missing: $(ls -lah apk)"; exit 1; fi
-          gh release upload tsrk-1.1.0-705cd25 apk/TSRK-v1-arm64.apk --clobber >release.log 2>&1 || { echo "::error::$(cat release.log)"; exit 1; }
+          TAG="tsrk-${GITHUB_SHA:0:12}"
+          gh release upload "$TAG" peta/dist/TSRK-v1-arm64.apk --clobber

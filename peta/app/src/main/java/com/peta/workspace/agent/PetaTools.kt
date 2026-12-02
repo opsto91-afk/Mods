@@ -34,10 +34,11 @@ object PetaTools {
         .build()
 
     fun schemas(c: Context): List<ToolSchema> = listOf(
-        ToolSchema("web_ai_ask", "Ask a question to an open, logged-in Web AI tab (Claude, ChatGPT, Grok, Gemini...) and get its answer. Uses only the Web AI tab assigned to this chat.", obj(mapOf(
-            "prompt" to str("Question to ask the Web AI")
-        ), required = listOf("prompt"))),
-        ToolSchema("web_ai_read", "Read the current page text of an open Web AI tab (or a connected web service like Gmail/Drive opened as a tab).", obj(emptyMap())),
+        ToolSchema("web_ai_tabs", "List Web AI tabs available to this chat. Status 'loaded' does not guarantee login.", obj(emptyMap())),
+        ToolSchema("web_ai_ask", "Send a prompt to a Web AI tab available to this chat and return its actual response. Use web_ai_tabs to get its ID. Never claim success without a tool result.", obj(mapOf(
+            "tab_id" to str("Web AI tab ID from web_ai_tabs"), "prompt" to str("Message to send")
+        ), required = listOf("tab_id", "prompt"))),
+        ToolSchema("web_ai_read", "Read the most recent assistant answer in a Web AI tab from this chat.", obj(mapOf("tab_id" to str("Web AI tab ID")), required = listOf("tab_id"))),
     ) + ConnectorTools.schemas(c) + listOf(
         ToolSchema("fs_list", "List files in a workspace folder.", obj(mapOf("path" to str("Folder path, empty for root")))),
         ToolSchema("fs_read", "Read a text file with line numbers.", obj(mapOf(
@@ -107,8 +108,11 @@ object PetaTools {
             ConnectorTools.execute(c, call)?.let { return@runCatching it }
             if (call.name.startsWith("mcp_")) return@runCatching mcpCall(c, call)
             when (call.name) {
+                "web_ai_tabs" -> availableWebTabs(c, chatId).joinToString("\n") { tab ->
+                    "${tab.id} · ${tab.title} · ${if (WebAiBridge.isOpen(tab.id)) "loaded (login not verified)" else "open tab first"}"
+                }.ifBlank { "No Web AI tabs for this chat. Open Web AI and add a tab." }
                 "web_ai_ask" -> {
-                    val tabId = resolveWebTabId(c, chatId)
+                    val tabId = resolveWebTabId(c, chatId, a.optString("tab_id"))
                         ?: return@runCatching "ERROR: no Web AI tab assigned to this chat and no tab open. Open Web AI, log in, and assign a tab to this chat."
                     WebAiBridge.ask(tabId, a.getString("prompt")).also { result ->
                         if (result.startsWith("ERROR")) InboxStore.add(c, InboxItem(
@@ -117,8 +121,8 @@ object PetaTools {
                     }
                 }
                 "web_ai_read" -> {
-                    val tabId = resolveWebTabId(c, chatId)
-                        ?: return@runCatching "ERROR: no Web AI tab open. Open Web AI first."
+                    val tabId = resolveWebTabId(c, chatId, a.optString("tab_id"))
+                        ?: return@runCatching "ERROR: Web AI tab is unavailable for this chat. Use web_ai_tabs."
                     WebAiBridge.readPage(tabId)
                 }
                 "fs_list" -> {
@@ -166,26 +170,26 @@ object PetaTools {
         }.getOrElse { "ERROR: ${it.message ?: it.javaClass.simpleName}" }
     }
 
-    private fun webSearch(query: String): String {
+    fun webSearch(query: String): String {
         val q = URLEncoder.encode(query, "UTF-8")
         val req = Request.Builder().url("https://html.duckduckgo.com/html/?q=$q")
             .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) TSRK/1.0").get().build()
         http.newCall(req).execute().use { r ->
             val body = r.body?.string().orEmpty()
             if (!r.isSuccessful) return "ERROR: search HTTP ${r.code}"
-            val results = Regex("""<a rel="nofollow" class="result__a" href="([^"]+)"[^>]*>([\s\S]*?)</a>""")
-                .findAll(body).take(8).map { m ->
-                    val url = m.groupValues[1]
-                        .replace("&amp;", "&")
-                        .let { if (it.startsWith("//")) "https:$it" else it }
-                    val title = m.groupValues[2].replace(Regex("<[^>]+>"), "").trim()
-                    "- $title\n  $url"
-                }.toList()
-            return if (results.isEmpty()) "No results parsed. Try web_fetch on a search URL." else results.joinToString("\n")
+            val doc = org.jsoup.Jsoup.parse(body)
+            val results = doc.select("a.result__a").take(8).mapNotNull { link ->
+                val href = link.attr("href")
+                val uri = android.net.Uri.parse(if (href.startsWith("//")) "https:$href" else href)
+                val url = if (uri.host?.contains("duckduckgo.com") == true) uri.getQueryParameter("uddg") ?: href else uri.toString()
+                if (!url.startsWith("http://") && !url.startsWith("https://")) null
+                else "- ${link.text()}\n  $url"
+            }
+            return if (results.isEmpty()) "ERROR: Search returned no readable results; try again later or use another search provider." else results.joinToString("\n")
         }
     }
 
-    private fun webFetch(url: String): String {
+    fun webFetch(url: String): String {
         require(url.startsWith("http://") || url.startsWith("https://")) { "Only http/https URLs" }
         val req = Request.Builder().url(url)
             .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) TSRK/1.0").get().build()
@@ -218,14 +222,16 @@ object PetaTools {
         }
     }
 
-    private fun resolveWebTabId(c: Context, chatId: String?): String? {
-        if (chatId != null) {
-            val chat = ChatStore.get(c, chatId)
-            val assigned = chat?.webTabId
-            val tab = WebTabStore.list(c).firstOrNull { it.id == assigned }
-            if (assigned != null && tab != null && (tab.chatId == null || tab.chatId == chatId) && WebAiBridge.isOpen(assigned)) return assigned
-        }
-        return null
+    fun availableWebTabs(c: Context, chatId: String?): List<com.peta.workspace.web.WebTab> {
+        if (chatId == null) return emptyList()
+        return WebTabStore.list(c).filter { it.chatId == chatId || it.chatId == null }
+    }
+
+    private fun resolveWebTabId(c: Context, chatId: String?, requested: String): String? {
+        val tabs = availableWebTabs(c, chatId)
+        val chosen = if (requested.isNotBlank()) tabs.firstOrNull { it.id == requested }
+            else tabs.singleOrNull() ?: tabs.firstOrNull { it.id == ChatStore.get(c, chatId ?: "")?.webTabId }
+        return chosen?.id?.takeIf { WebAiBridge.isOpen(it) }
     }
 
     private suspend fun mcpCall(c: Context, call: ToolCallSpec): String {
