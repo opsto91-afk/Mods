@@ -1,0 +1,465 @@
+package com.peta.workspace.ui
+
+import android.app.Application
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.peta.workspace.agent.AgentEngine
+import com.peta.workspace.agent.AgentService
+import com.peta.workspace.ai.ActiveAiSettings
+import com.peta.workspace.ai.AiSettingsStore
+import com.peta.workspace.ai.BUILTIN_PROVIDERS
+import com.peta.workspace.ai.LocalLlama
+import com.peta.workspace.core.PetaPaths
+import com.peta.workspace.data.Chat
+import com.peta.workspace.data.ChatMode
+import com.peta.workspace.data.ChatStore
+import com.peta.workspace.data.InboxItem
+import com.peta.workspace.data.InboxStore
+import com.peta.workspace.data.Message
+import com.peta.workspace.data.Project
+import com.peta.workspace.data.ProjectStore
+import com.peta.workspace.data.Role
+import com.peta.workspace.data.ScheduledTask
+import com.peta.workspace.data.ScheduleStore
+import com.peta.workspace.data.SettingsStore
+import com.peta.workspace.data.ToolActivity
+import com.peta.workspace.files.WorkspaceFiles
+import com.peta.workspace.terminal.ShellExecutor
+import com.peta.workspace.web.WebAiCatalog
+import com.peta.workspace.web.WebAiPreset
+import com.peta.workspace.web.WebTab
+import com.peta.workspace.web.WebTabStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import java.io.File
+import java.util.UUID
+
+enum class MainTab(val label: String) {
+    CHAT("Chat"), WEB("Web AI"), PROJECTS("Projects"), TOOLS("Tools"), INBOX("Inbox"), SETTINGS("Settings")
+}
+
+data class PendingAttachment(val name: String, val mimeType: String, val path: String, val size: Long)
+
+class MainViewModel(app: Application) : AndroidViewModel(app) {
+    private val c = app.applicationContext
+
+    private val _tab = MutableStateFlow(MainTab.CHAT)
+    val tab: StateFlow<MainTab> = _tab.asStateFlow()
+
+    private val _toast = MutableStateFlow<String?>(null)
+    val toast: StateFlow<String?> = _toast.asStateFlow()
+
+    private val _chats = MutableStateFlow<List<Chat>>(emptyList())
+    val chats: StateFlow<List<Chat>> = _chats.asStateFlow()
+
+    private val _current = MutableStateFlow<Chat?>(null)
+    val current: StateFlow<Chat?> = _current.asStateFlow()
+
+    private val _draft = MutableStateFlow("")
+    val draft: StateFlow<String> = _draft.asStateFlow()
+
+    private val _attachments = MutableStateFlow<List<PendingAttachment>>(emptyList())
+    val attachments: StateFlow<List<PendingAttachment>> = _attachments.asStateFlow()
+
+    private val _busy = MutableStateFlow(false)
+    val busy: StateFlow<Boolean> = _busy.asStateFlow()
+
+    private val _liveText = MutableStateFlow("")
+    val liveText: StateFlow<String> = _liveText.asStateFlow()
+
+    private val _liveTools = MutableStateFlow<List<ToolActivity>>(emptyList())
+    val liveTools: StateFlow<List<ToolActivity>> = _liveTools.asStateFlow()
+
+    private val _webTabs = MutableStateFlow<List<WebTab>>(emptyList())
+    val webTabs: StateFlow<List<WebTab>> = _webTabs.asStateFlow()
+
+    private val _activeWebTab = MutableStateFlow<String?>(null)
+    val activeWebTab: StateFlow<String?> = _activeWebTab.asStateFlow()
+
+    private val _webAi = MutableStateFlow<List<WebAiPreset>>(emptyList())
+    val webAi: StateFlow<List<WebAiPreset>> = _webAi.asStateFlow()
+
+    private val _projects = MutableStateFlow<List<Project>>(emptyList())
+    val projects: StateFlow<List<Project>> = _projects.asStateFlow()
+
+    private val _inbox = MutableStateFlow<List<InboxItem>>(emptyList())
+    val inbox: StateFlow<List<InboxItem>> = _inbox.asStateFlow()
+
+    private val _schedules = MutableStateFlow<List<ScheduledTask>>(emptyList())
+    val schedules: StateFlow<List<ScheduledTask>> = _schedules.asStateFlow()
+
+    private val _aiSettings = MutableStateFlow(ActiveAiSettings())
+    val aiSettings: StateFlow<ActiveAiSettings> = _aiSettings.asStateFlow()
+
+    private val _fetchedModels = MutableStateFlow<List<String>>(emptyList())
+    val fetchedModels: StateFlow<List<String>> = _fetchedModels.asStateFlow()
+
+    private val _aiTest = MutableStateFlow<String?>(null)
+    val aiTest: StateFlow<String?> = _aiTest.asStateFlow()
+
+    private val _termHistory = MutableStateFlow<List<Pair<String, String>>>(emptyList())
+    val termHistory: StateFlow<List<Pair<String, String>>> = _termHistory.asStateFlow()
+
+    private val _termBusy = MutableStateFlow(false)
+    val termBusy: StateFlow<Boolean> = _termBusy.asStateFlow()
+
+    private val _termuxOnline = MutableStateFlow(false)
+    val termuxOnline: StateFlow<Boolean> = _termuxOnline.asStateFlow()
+
+    private val _fileEntries = MutableStateFlow<List<com.peta.workspace.files.WorkspaceEntry>>(emptyList())
+    val fileEntries: StateFlow<List<com.peta.workspace.files.WorkspaceEntry>> = _fileEntries.asStateFlow()
+
+    private val _currentFolder = MutableStateFlow("")
+    val currentFolder: StateFlow<String> = _currentFolder.asStateFlow()
+
+    private val _openedFile = MutableStateFlow<Pair<String, String>?>(null)
+    val openedFile: StateFlow<Pair<String, String>?> = _openedFile.asStateFlow()
+
+    private var agentJob: Job? = null
+    private var saveJob: Job? = null
+
+    init {
+        refreshAll()
+        val chats = ChatStore.list(c)
+        if (chats.isEmpty()) {
+            val chat = ChatStore.newChat(c)
+            _chats.value = listOf(chat)
+            _current.value = chat
+        } else {
+            _chats.value = chats
+            _current.value = chats.first()
+        }
+        if (_webTabs.value.isEmpty()) {
+            val preset = WebAiCatalog.builtIn.first()
+            addWebTab(preset)
+        }
+    }
+
+    fun refreshAll() {
+        _chats.value = ChatStore.list(c)
+        _projects.value = ProjectStore.list(c)
+        _inbox.value = InboxStore.list(c)
+        _schedules.value = ScheduleStore.list(c)
+        _webAi.value = WebAiCatalog.all(c)
+        _webTabs.value = WebTabStore.list(c)
+        _aiSettings.value = AiSettingsStore.load(c)
+    }
+
+    fun selectTab(t: MainTab) {
+        _tab.value = t
+        when (t) {
+            MainTab.CHAT -> _chats.value = ChatStore.list(c)
+            MainTab.WEB -> { _webAi.value = WebAiCatalog.all(c); _webTabs.value = WebTabStore.list(c) }
+            MainTab.PROJECTS -> _projects.value = ProjectStore.list(c)
+            MainTab.INBOX -> { _inbox.value = InboxStore.list(c); InboxStore.list(c).filter { !it.read }.forEach { InboxStore.markRead(c, it.id) } }
+            MainTab.TOOLS -> refreshFiles()
+            MainTab.SETTINGS -> _aiSettings.value = AiSettingsStore.load(c)
+        }
+    }
+
+    fun clearToast() { _toast.value = null }
+    private fun toast(s: String) { _toast.value = s }
+
+    // ---------- Chat ----------
+    fun newChat(mode: ChatMode = ChatMode.API, projectId: String? = null) {
+        val chat = ChatStore.newChat(c, mode = mode, modelId = _aiSettings.value.model, projectId = projectId)
+        _current.value = chat
+        _chats.value = ChatStore.list(c)
+        _tab.value = MainTab.CHAT
+    }
+
+    fun openChat(id: String) {
+        ChatStore.get(c, id)?.let { _current.value = it }
+        _tab.value = MainTab.CHAT
+    }
+
+    fun deleteChat(id: String) {
+        ChatStore.delete(c, id)
+        _chats.value = ChatStore.list(c)
+        if (_current.value?.id == id) _current.value = _chats.value.firstOrNull()
+        if (_current.value == null) newChat()
+    }
+
+    fun renameChat(id: String, title: String) {
+        ChatStore.rename(c, id, title)
+        _chats.value = ChatStore.list(c)
+        if (_current.value?.id == id) _current.value = ChatStore.get(c, id)
+    }
+
+    fun setDraft(s: String) { _draft.value = s }
+
+    fun addAttachments(uris: List<Uri>) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val added = uris.mapNotNull { uri ->
+                runCatching {
+                    val f = WorkspaceFiles.importUri(c, uri, "attachments").getOrThrow()
+                    PendingAttachment(f.name, c.contentResolver.getType(uri) ?: "application/octet-stream", f.absolutePath, f.length())
+                }.getOrNull()
+            }
+            _attachments.value = _attachments.value + added
+        }
+    }
+
+    fun removeAttachment(path: String) { _attachments.value = _attachments.value.filterNot { it.path == path } }
+
+    fun send() {
+        val text = _draft.value.trim()
+        val chat = _current.value ?: return
+        if (text.isBlank() && _attachments.value.isEmpty()) return
+        if (_busy.value) return
+        val atts = _attachments.value.map { com.peta.workspace.data.Attachment(name = it.name, mimeType = it.mimeType, path = it.path, size = it.size) }
+        val userMsg = Message(role = Role.USER, text = text, attachments = atts)
+        val base = chat.copy(
+            messages = chat.messages + userMsg,
+            title = if (chat.messages.isEmpty() && text.isNotBlank()) text.take(42) else chat.title
+        )
+        _current.value = ChatStore.save(c, base)
+        _chats.value = ChatStore.list(c)
+        _draft.value = ""
+        _attachments.value = emptyList()
+        val fileContext = atts.joinToString("\n") { a ->
+            val preview = runCatching { File(a.path).readText().take(6000) }.getOrNull()
+            if (preview != null && a.mimeType.startsWith("text") || preview != null && a.name.matches(Regex(".*\\.(txt|md|json|kt|java|py|cpp|c|h|js|ts|xml|yaml|yml|sh|gradle)$", RegexOption.IGNORE_CASE))) {
+                "Attached file ${a.name}:\n$preview"
+            } else "Attached file ${a.name} (${a.mimeType}, ${a.size} bytes) at ${a.path}"
+        }
+        agentJob?.cancel()
+        agentJob = viewModelScope.launch(Dispatchers.IO) {
+            _busy.value = true
+            _liveText.value = ""
+            _liveTools.value = emptyList()
+            val settings = AiSettingsStore.load(c)
+            val result = AgentEngine.run(c, _current.value ?: base, text, fileContext, settings) { t, tools, _ ->
+                _liveText.value = t
+                _liveTools.value = tools
+            }
+            val assistant = Message(
+                role = Role.ASSISTANT, text = result.text, toolCalls = result.tools,
+                modelTag = "${settings.preset.name} · ${settings.model}"
+            )
+            val latest = _current.value ?: base
+            _current.value = ChatStore.save(c, latest.copy(messages = latest.messages + assistant))
+            _chats.value = ChatStore.list(c)
+            _busy.value = false
+            _liveText.value = ""
+            _liveTools.value = emptyList()
+        }
+    }
+
+    fun stop() {
+        agentJob?.cancel()
+        agentJob = null
+        _busy.value = false
+        _liveText.value = ""
+        _liveTools.value = emptyList()
+    }
+
+    fun regenerate() {
+        val chat = _current.value ?: return
+        val lastUser = chat.messages.lastOrNull { it.role == Role.USER } ?: return
+        val idx = chat.messages.indexOfLast { it.id == lastUser.id }
+        val trimmed = chat.messages.take(idx)
+        _current.value = ChatStore.save(c, chat.copy(messages = trimmed))
+        _draft.value = lastUser.text
+        send()
+    }
+
+    fun toggleLike(messageId: String, like: Boolean) {
+        val chat = _current.value ?: return
+        val updated = chat.copy(messages = chat.messages.map {
+            if (it.id == messageId) it.copy(liked = if (it.liked == like) null else like) else it
+        })
+        _current.value = ChatStore.save(c, updated)
+    }
+
+    fun toggleBookmark(messageId: String) {
+        val chat = _current.value ?: return
+        val updated = chat.copy(messages = chat.messages.map {
+            if (it.id == messageId) it.copy(bookmarked = !it.bookmarked) else it
+        })
+        _current.value = ChatStore.save(c, updated)
+        toast(if (updated.messages.first { it.id == messageId }.bookmarked) "Saved" else "Removed")
+    }
+
+    fun deleteMessage(messageId: String) {
+        val chat = _current.value ?: return
+        _current.value = ChatStore.save(c, chat.copy(messages = chat.messages.filterNot { it.id == messageId }))
+    }
+
+    // ---------- Web AI ----------
+    fun addWebTab(preset: WebAiPreset, title: String = preset.name) {
+        val tab = WebTab(presetId = preset.id, title = title, url = preset.url)
+        val list = _webTabs.value + tab
+        _webTabs.value = list
+        WebTabStore.save(c, list)
+        _activeWebTab.value = tab.id
+    }
+
+    fun addCustomWebAi(name: String, url: String) {
+        val preset = WebAiCatalog.addCustom(c, name, url)
+        _webAi.value = WebAiCatalog.all(c)
+        addWebTab(preset)
+    }
+
+    fun removeCustomWebAi(id: String) {
+        WebAiCatalog.removeCustom(c, id)
+        _webAi.value = WebAiCatalog.all(c)
+    }
+
+    fun selectWebTab(id: String) { _activeWebTab.value = id }
+
+    fun closeWebTab(id: String) {
+        val list = _webTabs.value.filterNot { it.id == id }
+        _webTabs.value = list
+        WebTabStore.save(c, list)
+        if (_activeWebTab.value == id) _activeWebTab.value = list.lastOrNull()?.id
+    }
+
+    fun renameWebTab(id: String, title: String) {
+        val list = _webTabs.value.map { if (it.id == id) it.copy(title = title) else it }
+        _webTabs.value = list
+        WebTabStore.save(c, list)
+    }
+
+    fun openUrlInWebTab(url: String, title: String = "Web") {
+        val tab = WebTab(presetId = "custom", title = title, url = url)
+        val list = _webTabs.value + tab
+        _webTabs.value = list
+        WebTabStore.save(c, list)
+        _activeWebTab.value = tab.id
+        _tab.value = MainTab.WEB
+    }
+
+    fun sendWebPageToAgent(title: String, url: String, text: String) {
+        val chat = _current.value ?: ChatStore.newChat(c).also { _current.value = it }
+        val prompt = "Web AI page: $title\nURL: $url\n\nContent:\n${text.take(14_000)}\n\nSummarize this and tell me the useful result."
+        _draft.value = prompt
+        _tab.value = MainTab.CHAT
+        toast("Page added to chat")
+    }
+
+    // ---------- Projects ----------
+    fun addProject(name: String, folder: String, instructions: String) {
+        val dir = if (folder.isBlank()) File(PetaPaths.projectsDir(c), name.replace(Regex("[^A-Za-z0-9_-]"), "_")).absolutePath else folder
+        File(dir).mkdirs()
+        ProjectStore.add(c, Project(name = name, folderPath = dir, instructions = instructions))
+        _projects.value = ProjectStore.list(c)
+    }
+
+    fun deleteProject(id: String) {
+        ProjectStore.delete(c, id)
+        _projects.value = ProjectStore.list(c)
+    }
+
+    fun updateProject(p: Project) {
+        ProjectStore.update(c, p)
+        _projects.value = ProjectStore.list(c)
+    }
+
+    // ---------- Timers ----------
+    fun addTimer(title: String, prompt: String, delayMinutes: Long, repeatMinutes: Int) {
+        val task = ScheduledTask(
+            title = title, prompt = prompt,
+            runAtMs = System.currentTimeMillis() + delayMinutes * 60_000L,
+            repeatMinutes = repeatMinutes,
+            modelId = _aiSettings.value.model
+        )
+        ScheduleStore.add(c, task)
+        com.peta.workspace.agent.AgentScheduler.schedule(c, task)
+        _schedules.value = ScheduleStore.list(c)
+    }
+
+    fun deleteTimer(id: String) {
+        ScheduleStore.list(c).firstOrNull { it.id == id }?.let { com.peta.workspace.agent.AgentScheduler.cancel(c, it) }
+        ScheduleStore.delete(c, id)
+        _schedules.value = ScheduleStore.list(c)
+    }
+
+    // ---------- AI settings ----------
+    fun switchProvider(id: String) { _aiSettings.value = AiSettingsStore.selectProvider(c, id) }
+    fun saveAiSettings(s: ActiveAiSettings) {
+        AiSettingsStore.save(c, s)
+        _aiSettings.value = AiSettingsStore.load(c)
+        toast("Saved")
+    }
+
+    fun testAi(s: ActiveAiSettings) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _aiTest.value = "Testing…"
+            val res = AgentEngine.run(
+                c, Chat(), "Reply with exactly: OK", settings = s.copy(maxAgentSteps = 1)
+            )
+            _aiTest.value = if (res.error) res.text.lineSequence().firstOrNull().orEmpty() else "Connected · ${s.model}"
+        }
+    }
+
+    fun fetchModels(s: ActiveAiSettings) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _fetchedModels.value = emptyList()
+            val res = com.peta.workspace.ai.AiApiClient.fetchAvailableModels(s)
+            res.onSuccess { _fetchedModels.value = it }
+                .onFailure { _aiTest.value = it.message ?: "Could not fetch models" }
+        }
+    }
+
+    fun loadLocalModel(name: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { LocalLlama.select(c, name) }
+                .onSuccess { _aiSettings.value = AiSettingsStore.selectProvider(c, "local_builtin") }
+                .onFailure { _aiTest.value = it.message }
+        }
+    }
+
+    // ---------- Terminal ----------
+    fun runCommand(command: String) {
+        if (command.isBlank() || _termBusy.value) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _termBusy.value = true
+            _termHistory.value = _termHistory.value + (command to "Running…")
+            val res = ShellExecutor.execute(c, command)
+            _termHistory.value = _termHistory.value.dropLast(1) + (command to res.formattedOutput())
+            _termBusy.value = false
+        }
+    }
+
+    fun refreshTermux() {
+        viewModelScope.launch(Dispatchers.IO) { _termuxOnline.value = ShellExecutor.pingTermuxBridge(c) }
+    }
+
+    // ---------- Files ----------
+    fun refreshFiles(path: String = _currentFolder.value) {
+        _currentFolder.value = path
+        _fileEntries.value = WorkspaceFiles.list(c, path)
+    }
+
+    fun openFile(path: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            WorkspaceFiles.readText(c, path).onSuccess { _openedFile.value = path to it }
+        }
+    }
+
+    fun closeFile() { _openedFile.value = null }
+
+    fun createFolder(name: String) {
+        val path = if (_currentFolder.value.isBlank()) name else "${_currentFolder.value}/$name"
+        WorkspaceFiles.createFolder(c, path)
+        refreshFiles()
+    }
+
+    fun deleteFile(path: String) {
+        WorkspaceFiles.delete(c, path)
+        refreshFiles()
+    }
+
+    fun importFile(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            WorkspaceFiles.importUri(c, uri, _currentFolder.value)
+            refreshFiles()
+        }
+    }
+}

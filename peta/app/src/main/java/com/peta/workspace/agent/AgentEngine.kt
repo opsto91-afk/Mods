@@ -1,0 +1,129 @@
+package com.peta.workspace.agent
+
+import android.content.Context
+import com.peta.workspace.ai.ActiveAiSettings
+import com.peta.workspace.ai.AgentTurnItem
+import com.peta.workspace.ai.AiApiClient
+import com.peta.workspace.ai.AiSettingsStore
+import com.peta.workspace.ai.ToolCallSpec
+import com.peta.workspace.data.Chat
+import com.peta.workspace.data.Message
+import com.peta.workspace.data.Role
+import com.peta.workspace.data.ToolActivity
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+
+object AgentEngine {
+    interface Listener {
+        fun onUpdate(text: String, tools: List<ToolActivity>, step: Int)
+    }
+
+    data class Result(
+        val text: String,
+        val tools: List<ToolActivity>,
+        val openUrl: String? = null,
+        val error: Boolean = false
+    )
+
+    suspend fun run(
+        context: Context,
+        chat: Chat,
+        userText: String,
+        attachmentsText: String = "",
+        settings: ActiveAiSettings = AiSettingsStore.load(context),
+        listener: Listener? = null
+    ): Result {
+        val history = mutableListOf<AgentTurnItem>()
+        chat.messages.takeLast(20).forEach { m ->
+            when (m.role) {
+                Role.USER -> history.add(AgentTurnItem.User(m.text))
+                Role.ASSISTANT -> if (m.text.isNotBlank()) history.add(AgentTurnItem.Assistant(m.text))
+                Role.SYSTEM -> Unit
+            }
+        }
+        val fullUser = if (attachmentsText.isBlank()) userText else "$userText\n\n$attachmentsText"
+        history.add(AgentTurnItem.User(fullUser))
+
+        val tools = PetaTools.schemas()
+        val recorded = mutableListOf<ToolActivity>()
+        var accumulated = ""
+        var openUrl: String? = null
+        val system = buildString {
+            append(SystemPrompt.build(context))
+            if (settings.customPrompt.isNotBlank()) append("\n\n").append(settings.customPrompt)
+            append("\nReasoning mode: ").append(settings.effort.prompt)
+        }
+
+        return try {
+            for (step in 1..settings.maxAgentSteps) {
+                currentCoroutineContext().ensureActive()
+                listener?.onUpdate(accumulated.ifBlank { "Thinking…" }, recorded.toList(), step)
+                val response = AiApiClient.chat(
+                    settings = settings,
+                    systemPrompt = system,
+                    history = history,
+                    tools = tools,
+                    onPartial = { partial -> listener?.onUpdate(partial, recorded.toList(), step) }
+                )
+                history.add(AgentTurnItem.Assistant(response.text, response.toolCalls, response.rawGeminiParts))
+                if (response.toolCalls.isEmpty()) {
+                    val finalText = response.text.ifBlank { accumulated.ifBlank { "Done." } }
+                    return Result(finalText, recorded.toList(), openUrl)
+                }
+                if (response.text.isNotBlank()) accumulated = response.text
+                for (tc in response.toolCalls) {
+                    currentCoroutineContext().ensureActive()
+                    val running = ToolActivity(name = tc.name, summary = PetaTools.summarize(tc.name, tc.args), running = true)
+                    recorded.add(running)
+                    val idx = recorded.lastIndex
+                    listener?.onUpdate(accumulated, recorded.toList(), step)
+                    val start = System.currentTimeMillis()
+                    val out = PetaTools.execute(context, tc)
+                    if (out.startsWith("OPEN_URL:")) openUrl = out.removePrefix("OPEN_URL:")
+                    val isError = out.startsWith("ERROR")
+                    recorded[idx] = running.copy(
+                        output = out, running = false, error = isError,
+                        durationMs = System.currentTimeMillis() - start
+                    )
+                    listener?.onUpdate(accumulated, recorded.toList(), step)
+                    history.add(AgentTurnItem.ToolResult(tc.id, tc.name, out.take(24_000)))
+                }
+            }
+            Result(
+                (accumulated + "\n\nStopped at ${settings.maxAgentSteps} steps. Reply \"continue\" to keep going.").trim(),
+                recorded.toList(), openUrl
+            )
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Result(
+                "Error: ${t.message ?: t.javaClass.simpleName}\nCheck the provider, API key and network in Settings → AI providers.",
+                recorded.toList(), openUrl, error = true
+            )
+        }
+    }
+
+    suspend fun askAll(
+        context: Context,
+        settingsList: List<ActiveAiSettings>,
+        prompt: String,
+        onEach: (String, String) -> Unit
+    ): String {
+        val answers = mutableListOf<Pair<String, String>>()
+        for (s in settingsList) {
+            val label = "${s.preset.name} · ${s.model}"
+            val res = run(
+                context = context,
+                chat = Chat(messages = emptyList()),
+                userText = prompt,
+                settings = s.copy(maxAgentSteps = 1),
+                listener = null
+            )
+            val text = if (res.error) "Error: ${res.text}" else res.text
+            answers.add(label to text)
+            onEach(label, text)
+        }
+        return answers.joinToString("\n\n") { "### ${it.first}\n${it.second}" }
+    }
+}
