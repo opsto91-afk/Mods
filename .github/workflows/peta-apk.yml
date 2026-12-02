@@ -84,7 +84,4 @@ jobs:
         run: |
           set -euo pipefail
           if [ ! -s apk/TSRK-v1-arm64.apk ]; then echo "::error::APK missing: $(ls -lah apk)"; exit 1; fi
-          gh release create tsrk-1.1.0-705cd25 apk/TSRK-v1-arm64.apk \
-            --target 705cd25a6c3fed16bee235c17079500e0c06eadc \
-            --title "TSRK 1.1.0" \
-            --notes "TSRK 1.1.0 arm64 APK. Built by workflow run 46957503333." >release.log 2>&1 || { echo "::error::$(cat release.log)"; exit 1; }
+          gh release upload tsrk-1.1.0-705cd25 apk/TSRK-v1-arm64.apk --clobber >release.log 2>&1 || { echo "::error::$(cat release.log)"; exit 1; }
