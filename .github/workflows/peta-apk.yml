@@ -12,6 +12,7 @@ permissions:
 
 jobs:
   build-apk:
+    if: github.event_name == 'push' && !contains(github.event.head_commit.message, '[skip apk]')
     name: Build TSRK arm64 APK
     runs-on: ubuntu-latest
     steps:
@@ -61,3 +62,29 @@ jobs:
           name: TSRK-v1-arm64
           path: peta/dist/TSRK-v1-arm64.apk
           if-no-files-found: error
+
+  publish-verified:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Download verified APK
+        uses: actions/download-artifact@v4
+        with:
+          name: TSRK-v1-arm64
+          path: apk
+          run-id: 46957503333
+          github-token: ${{ github.token }}
+      - name: Publish APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test -s apk/TSRK-v1-arm64.apk
+          gh release create tsrk-1.1.0-705cd25 apk/TSRK-v1-arm64.apk \
+            --target 705cd25a6c3fed16bee235c17079500e0c06eadc \
+            --title "TSRK 1.1.0" \
+            --notes "TSRK 1.1.0 arm64 APK. Built by workflow run 46957503333."
