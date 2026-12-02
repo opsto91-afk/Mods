@@ -253,6 +253,63 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun askAllAIs() {
+        val chat = _current.value ?: return
+        val prompt = _draft.value.trim()
+        if (prompt.isBlank() || _busy.value) return
+        _draft.value = ""
+        val userMsg = Message(role = Role.USER, text = prompt)
+        val base = chat.copy(
+            messages = chat.messages + userMsg,
+            title = if (chat.messages.isEmpty()) prompt.take(42) else chat.title
+        )
+        _current.value = ChatStore.save(c, base)
+        _chats.value = ChatStore.list(c)
+        agentJob?.cancel()
+        agentJob = viewModelScope.launch(Dispatchers.IO) {
+            _busy.value = true
+            val configured = AiSettingsStore.configuredProviders(c).filter { it.id != "local_builtin" }
+            val answers = mutableListOf<String>()
+            for (preset in configured) {
+                _liveText.value = "Asking ${preset.name}…"
+                val s = AiSettingsStore.load(c).let { st ->
+                    st.copy(
+                        providerId = preset.id, protocol = preset.protocol,
+                        baseUrl = c.getSharedPreferences("peta_ai_settings", android.content.Context.MODE_PRIVATE)
+                            .getString("url_${preset.id}", preset.baseUrl) ?: preset.baseUrl,
+                        apiKey = c.getSharedPreferences("peta_ai_settings", android.content.Context.MODE_PRIVATE)
+                            .getString("key_${preset.id}", "") ?: "",
+                        model = c.getSharedPreferences("peta_ai_settings", android.content.Context.MODE_PRIVATE)
+                            .getString("model_${preset.id}", preset.defaultModel) ?: preset.defaultModel,
+                        maxAgentSteps = 1
+                    )
+                }
+                val res = AgentEngine.run(c, Chat(), prompt, settings = s)
+                answers.add("### ${preset.name} · ${s.model}\n" + if (res.error) "_Error: ${res.text.lineSequence().firstOrNull()}_" else res.text)
+            }
+            val managerPrompt = buildString {
+                appendLine("User asked: $prompt")
+                appendLine()
+                answers.forEach { appendLine(it); appendLine() }
+                appendLine("You are the manager. Compare these answers, remove disagreement, and give one clear final conclusion. Mention which answer was strongest.")
+            }
+            _liveText.value = "Manager is comparing answers…"
+            val manager = AgentEngine.run(c, Chat(), managerPrompt, settings = AiSettingsStore.load(c).copy(maxAgentSteps = 1))
+            val final = buildString {
+                answers.forEach { appendLine(it); appendLine() }
+                appendLine("---")
+                appendLine("### Manager conclusion")
+                append(manager.text)
+            }
+            val assistant = Message(role = Role.ASSISTANT, text = final, modelTag = "Ask all · ${configured.size} AIs")
+            val latest = _current.value ?: base
+            _current.value = ChatStore.save(c, latest.copy(messages = latest.messages + assistant))
+            _chats.value = ChatStore.list(c)
+            _busy.value = false
+            _liveText.value = ""
+        }
+    }
+
     fun stop() {
         agentJob?.cancel()
         agentJob = null

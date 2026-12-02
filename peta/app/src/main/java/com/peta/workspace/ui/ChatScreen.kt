@@ -247,6 +247,7 @@ fun ChatScreen(vm: MainViewModel, onOpenDrawer: () -> Unit) {
             onSend = { vm.send() },
             onStop = { vm.stop() },
             onAttach = { picker.launch(arrayOf("*/*")) },
+            onAskAll = { vm.askAllAIs() },
             sendOnEnter = SettingsStore.sendWithEnter(context)
         )
     }
@@ -458,6 +459,7 @@ private fun Composer(
     onSend: () -> Unit,
     onStop: () -> Unit,
     onAttach: () -> Unit,
+    onAskAll: () -> Unit,
     sendOnEnter: Boolean
 ) {
     val c = LocalPetaColors.current
@@ -487,6 +489,12 @@ private fun Composer(
             Row(Modifier.padding(start = 4.dp, end = 6.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.Bottom) {
                 IconButton(onClick = onAttach, modifier = Modifier.size(40.dp)) {
                     Icon(Icons.Filled.AttachFile, "Attach", tint = c.subtext, modifier = Modifier.size(20.dp))
+                }
+                Box(
+                    Modifier.size(34.dp).clip(CircleShape).clickable { onAskAll() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("All", color = c.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
                 BasicTextField(
                     value = draft,

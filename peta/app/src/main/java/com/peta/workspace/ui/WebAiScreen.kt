@@ -2,14 +2,19 @@ package com.peta.workspace.ui
 
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
+import android.net.Uri
 import android.view.ViewGroup
+import android.webkit.ValueCallback
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
+import android.webkit.WebChromeClient.FileChooserParams
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -201,6 +206,11 @@ private fun WebSessionView(vm: MainViewModel, tab: WebTab, holders: MutableMap<S
     var prompt by remember { mutableStateOf("") }
     var showSendBar by remember { mutableStateOf(false) }
     var askResult by remember { mutableStateOf<String?>(null) }
+    var filePathCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
+    val fileChooser = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        filePathCallback?.onReceiveValue(uris.toTypedArray())
+        filePathCallback = null
+    }
 
     val holder = remember(tab.id) {
         holders.getOrPut(tab.id) {
@@ -227,7 +237,7 @@ private fun WebSessionView(vm: MainViewModel, tab: WebTab, holders: MutableMap<S
                 }
                 CookieManager.getInstance().setAcceptCookie(true)
                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                setDownloadListener { url, _, contentDisposition, mimeType, _ ->
+                setDownloadListener { url, _, _, _, _ ->
                     InboxStore.add(context, InboxItem(
                         title = "Web AI download",
                         body = "Download requested: $url",
@@ -251,12 +261,43 @@ private fun WebSessionView(vm: MainViewModel, tab: WebTab, holders: MutableMap<S
             override fun onPageFinished(view: WebView?, url: String?) {
                 currentUrl = url.orEmpty(); canGoBack = view?.canGoBack() == true; canGoForward = view?.canGoForward() == true
                 pageTitle = view?.title?.takeIf { it.isNotBlank() } ?: pageTitle
+                view?.evaluateJavascript(
+                    "(function(){var t=(document.body?document.body.innerText:'').toLowerCase();"
+                        + "return (t.includes('captcha')||t.includes('verify you are human')||t.includes('cloudflare'))?'captcha':"
+                        + "(t.includes('rate limit')||t.includes('usage limit')||t.includes('message limit')||t.includes('too many requests'))?'limit':'';})()"
+                ) { result ->
+                    val kind = result?.trim('"').orEmpty()
+                    if (kind == "captcha" || kind == "limit") {
+                        val msg = if (kind == "captcha") "Captcha / human check on $pageTitle" else "$pageTitle hit a usage limit"
+                        InboxStore.add(
+                            context,
+                            InboxItem(
+                                title = msg,
+                                body = "$msg at $currentUrl. Open the tab to solve it or switch to another AI.",
+                                kind = kind,
+                                actionLabel = "Open tab",
+                                actionData = currentUrl
+                            )
+                        )
+                    }
+                }
             }
         }
         wv.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView?, newProgress: Int) { progress = newProgress }
             override fun onReceivedTitle(view: WebView?, title: String?) {
                 if (!title.isNullOrBlank()) pageTitle = title
+            }
+            override fun onShowFileChooser(
+                webView: WebView?,
+                callback: ValueCallback<Array<Uri>>?,
+                params: FileChooserParams?
+            ): Boolean {
+                filePathCallback?.onReceiveValue(null)
+                filePathCallback = callback
+                val types = params?.acceptTypes?.filter { it.isNotBlank() }?.toTypedArray()
+                fileChooser.launch(if (types.isNullOrEmpty()) arrayOf("*/*") else types)
+                return true
             }
         }
         if (holder.loadedUrl.isBlank()) {
