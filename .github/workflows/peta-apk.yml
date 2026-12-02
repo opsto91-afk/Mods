@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-apk:
@@ -61,3 +61,11 @@ jobs:
           name: Peta-v1-arm64
           path: peta/dist/Peta-v1-arm64.apk
           if-no-files-found: error
+
+      - name: Publish APK to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="peta-v1-${GITHUB_RUN_NUMBER}"
+          gh release create "$TAG" peta/dist/Peta-v1-arm64.apk             --title "Peta v1 (build ${GITHUB_RUN_NUMBER})"             --notes "Peta private AI workspace — arm64 APK. Install directly on Android."             --target "$GITHUB_SHA" || true
+          echo "Release: $TAG"
