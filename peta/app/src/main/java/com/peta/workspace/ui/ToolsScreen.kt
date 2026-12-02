@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.AlertDialog
@@ -67,7 +68,7 @@ import com.peta.workspace.ui.theme.LocalPetaColors
 fun ToolsScreen(vm: MainViewModel) {
     val c = LocalPetaColors.current
     var section by remember { mutableIntStateOf(0) }
-    Column(Modifier.fillMaxSize().background(c.bg).statusBarsPadding()) {
+    Column(Modifier.fillMaxSize().background(c.bg)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
             listOf("Files", "Terminal", "Timers").forEachIndexed { i, label ->
                 val sel = section == i
@@ -101,6 +102,9 @@ private fun FilesPane(vm: MainViewModel) {
     var showNewFolder by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.importFile(uri)
+    }
+    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) vm.setWorkspaceFolder(uri)
     }
     LaunchedEffect(Unit) { vm.refreshFiles() }
 
@@ -163,10 +167,13 @@ private fun FilesPane(vm: MainViewModel) {
                 }, modifier = Modifier.size(32.dp)) { Icon(Icons.Filled.ArrowBack, "Up", tint = c.text, modifier = Modifier.size(18.dp)) }
             }
             Text(
-                if (folder.isBlank()) "Workspace" else folder,
+                if (folder.isBlank()) vm.workspaceFolderLabel() else folder,
                 color = c.subtext, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f).padding(horizontal = 6.dp)
             )
+            IconButton(onClick = { folderPicker.launch(null) }, modifier = Modifier.size(32.dp)) {
+                Icon(Icons.Filled.FolderOpen, "Set folder", tint = c.accent, modifier = Modifier.size(19.dp))
+            }
             IconButton(onClick = { picker.launch(arrayOf("*/*")) }, modifier = Modifier.size(32.dp)) {
                 Icon(Icons.Filled.UploadFile, "Import", tint = c.text, modifier = Modifier.size(19.dp))
             }
@@ -181,7 +188,7 @@ private fun FilesPane(vm: MainViewModel) {
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text("Empty folder", color = c.subtext, fontSize = 14.sp)
-                Text("Peta can create files here automatically.", color = c.subtext, fontSize = 12.sp)
+                Text("TSRK can create files here automatically.", color = c.subtext, fontSize = 12.sp)
             }
         } else {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
@@ -335,7 +342,7 @@ private fun TimersPane(vm: MainViewModel) {
                 Column {
                     TimerField("Title", title) { title = it }
                     Spacer(Modifier.height(8.dp))
-                    TimerField("What should Peta do?", prompt) { prompt = it }
+                    TimerField("What should TSRK do?", prompt) { prompt = it }
                     Spacer(Modifier.height(8.dp))
                     TimerField("Run after (minutes)", delay) { delay = it.filter { ch -> ch.isDigit() } }
                     Spacer(Modifier.height(8.dp))
@@ -361,7 +368,7 @@ private fun TimersPane(vm: MainViewModel) {
         }
         Spacer(Modifier.height(8.dp))
         if (timers.isEmpty()) {
-            Text("No timers. Create one and Peta will work in the background at that time.", color = c.subtext, fontSize = 13.sp)
+            Text("No timers. Create one and TSRK will work in the background at that time.", color = c.subtext, fontSize = 13.sp)
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(timers, key = { it.id }) { t ->

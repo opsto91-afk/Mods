@@ -1,4 +1,4 @@
-name: Peta APK Build
+name: TSRK APK Build
 
 on:
   push:
@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   build-apk:
-    name: Build Peta arm64 APK
+    name: Build TSRK arm64 APK
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -33,14 +33,14 @@ jobs:
         with:
           gradle-version: "8.11.1"
 
-      - name: Build Peta APK
+      - name: Build TSRK APK
         working-directory: peta
         run: |
           set -o pipefail
           gradle :app:assembleRelease --no-daemon --stacktrace 2>&1 | tee "$RUNNER_TEMP/peta-build.log"
           mkdir -p dist
-          cp app/build/outputs/apk/release/app-release.apk dist/Peta-v1-arm64.apk
-          ls -lh dist/Peta-v1-arm64.apk
+          cp app/build/outputs/apk/release/app-release.apk dist/TSRK-v1-arm64.apk
+          ls -lh dist/TSRK-v1-arm64.apk
 
       - name: Report build failure details
         if: failure()
@@ -55,33 +55,18 @@ jobs:
               print('::error::' + text[-12000:].replace('%','%25').replace('\r','%0D').replace('\n','%0A'))
           PY
 
-      - name: Upload Peta APK
+      - name: Upload TSRK APK
         uses: actions/upload-artifact@v4
         with:
-          name: Peta-v1-arm64
-          path: peta/dist/Peta-v1-arm64.apk
+          name: TSRK-v1-arm64
+          path: peta/dist/TSRK-v1-arm64.apk
           if-no-files-found: error
 
       - name: Publish APK to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="peta-v1-${GITHUB_RUN_NUMBER}"
-          gh release create "$TAG" peta/dist/Peta-v1-arm64.apk             --title "Peta v1 (build ${GITHUB_RUN_NUMBER})"             --notes "Peta private AI workspace — arm64 APK. Install directly on Android."             --target "$GITHUB_SHA" || true
+          TAG="tsrk-v1-${GITHUB_RUN_NUMBER}"
+          gh release create "$TAG" peta/dist/TSRK-v1-arm64.apk             --title "TSRK v1 (build ${GITHUB_RUN_NUMBER})"             --notes "TSRK private AI workspace — arm64 APK. Install directly on Android."             --target "$GITHUB_SHA" || true
           echo "Release: $TAG"
 
-      - name: Publish Peta APK to apk-output branch
-        run: |
-          set -euo pipefail
-          cd "$GITHUB_WORKSPACE"
-          cp peta/dist/Peta-v1-arm64.apk /tmp/Peta-v1-arm64.apk
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout --orphan peta-apk-output
-          git rm -rfq --cached . || true
-          mkdir -p apk
-          cp /tmp/Peta-v1-arm64.apk apk/Peta-v1-arm64.apk
-          printf 'Commit: %s\nRun: %s/%s/actions/runs/%s\n' "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > apk/BUILD_INFO.txt
-          git add -f apk/Peta-v1-arm64.apk apk/BUILD_INFO.txt
-          git commit -m "Peta APK build ${GITHUB_RUN_NUMBER}"
-          git push --force origin HEAD:peta-apk-output

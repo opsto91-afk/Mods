@@ -25,6 +25,21 @@ object McpStore {
 
     fun setToken(c: Context, token: String) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         .edit().putString("token", token.trim()).apply()
+
+    data class Server(val name: String, val url: String, val token: String) {
+        val safeName: String get() = name.replace(Regex("[^A-Za-z0-9_]"), "_").ifBlank { "server" }
+    }
+
+    /** Default MCP server (if URL set) plus all custom MCP connectors. */
+    fun allServers(c: Context): List<Server> {
+        val out = mutableListOf<Server>()
+        val defaultUrl = serverUrl(c)
+        if (defaultUrl.isNotBlank()) out += Server("default", defaultUrl, token(c))
+        com.peta.workspace.connectors.ConnectorStore.customMcp(c).forEach {
+            if (it.url.isNotBlank()) out += Server(it.name, it.url, it.token)
+        }
+        return out
+    }
 }
 
 /**
@@ -66,7 +81,7 @@ class McpClient(private val baseUrl: String, private val token: String = "") {
         JSONObject().apply {
             put("protocolVersion", "2025-03-26")
             put("capabilities", JSONObject())
-            put("clientInfo", JSONObject().put("name", "Peta").put("version", "1.0"))
+            put("clientInfo", JSONObject().put("name", "TSRK").put("version", "1.0"))
         }
     )
 

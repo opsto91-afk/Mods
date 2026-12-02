@@ -1,5 +1,9 @@
 package com.peta.workspace.ui
 
+import android.net.Uri
+import android.provider.DocumentsContract
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -67,7 +71,7 @@ fun ProjectsScreen(vm: MainViewModel) {
         )
     }
 
-    Column(Modifier.fillMaxSize().background(c.bg).statusBarsPadding()) {
+    Column(Modifier.fillMaxSize().background(c.bg)) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -130,12 +134,29 @@ fun ProjectsScreen(vm: MainViewModel) {
     }
 }
 
+private fun treeUriToPath(uri: Uri): String? {
+    val docId = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull() ?: return null
+    val clean = docId.removePrefix("tree/")
+    val sep = clean.indexOf(':')
+    if (sep < 0) return null
+    val volume = clean.substring(0, sep)
+    val rest = clean.substring(sep + 1)
+    val base = if (volume == "primary") "/storage/emulated/0" else "/storage/$volume"
+    return if (rest.isBlank()) base else "$base/$rest"
+}
+
 @Composable
 private fun ProjectDialog(existing: Project?, onDismiss: () -> Unit, onSave: (String, String, String) -> Unit) {
     val c = LocalPetaColors.current
     var name by remember { mutableStateOf(existing?.name.orEmpty()) }
     var folder by remember { mutableStateOf(existing?.folderPath.orEmpty()) }
     var instructions by remember { mutableStateOf(existing?.instructions.orEmpty()) }
+    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            val path = treeUriToPath(uri)
+            if (path != null) folder = path
+        }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = c.surface,
@@ -147,6 +168,9 @@ private fun ProjectDialog(existing: Project?, onDismiss: () -> Unit, onSave: (St
                 Spacer(Modifier.height(10.dp))
                 FieldLabel("Folder (optional)")
                 DialogField(folder, { folder = it }, "Auto-created if empty")
+                TextButton(onClick = { folderPicker.launch(null) }) {
+                    Text("Choose folder", color = c.accent, fontSize = 12.sp)
+                }
                 Spacer(Modifier.height(10.dp))
                 FieldLabel("Instructions for AI")
                 DialogField(instructions, { instructions = it }, "Goals, rules, preferences…", singleLine = false)

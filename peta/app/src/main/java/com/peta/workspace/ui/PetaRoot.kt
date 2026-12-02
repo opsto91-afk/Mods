@@ -1,8 +1,14 @@
 package com.peta.workspace.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,6 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Folder
@@ -36,9 +43,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -75,11 +79,17 @@ fun PetaRoot(vm: MainViewModel) {
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     var search by remember { mutableStateOf("") }
+    val unread = inbox.count { !it.read }
 
     LaunchedEffect(toast) {
         val msg = toast ?: return@LaunchedEffect
         snackbar.showSnackbar(msg)
         vm.clearToast()
+    }
+
+    fun go(t: MainTab) {
+        vm.selectTab(t)
+        scope.launch { drawerState.close() }
     }
 
     ModalNavigationDrawer(
@@ -93,6 +103,8 @@ fun PetaRoot(vm: MainViewModel) {
                     chats = chats,
                     search = search,
                     onSearch = { search = it },
+                    currentTab = tab,
+                    unread = unread,
                     onNewChat = {
                         vm.newChat()
                         scope.launch { drawerState.close() }
@@ -102,64 +114,33 @@ fun PetaRoot(vm: MainViewModel) {
                         scope.launch { drawerState.close() }
                     },
                     onDeleteChat = { vm.deleteChat(it) },
-                    onOpenProjects = {
-                        vm.selectTab(MainTab.PROJECTS)
-                        scope.launch { drawerState.close() }
-                    },
-                    onOpenSettings = {
-                        vm.selectTab(MainTab.SETTINGS)
-                        scope.launch { drawerState.close() }
-                    }
+                    onGo = { go(it) }
                 )
             }
         }
     ) {
         Scaffold(
             containerColor = c.bg,
-            snackbarHost = { SnackbarHost(snackbar) },
-            bottomBar = {
-                NavigationBar(containerColor = c.bg, tonalElevation = 0.dp) {
-                    val items = listOf(
-                        Triple(MainTab.CHAT, Icons.Filled.ChatBubbleOutline, "Chat"),
-                        Triple(MainTab.WEB, Icons.Filled.Language, "Web AI"),
-                        Triple(MainTab.PROJECTS, Icons.Filled.Folder, "Projects"),
-                        Triple(MainTab.TOOLS, Icons.Filled.Terminal, "Tools"),
-                        Triple(MainTab.INBOX, Icons.Filled.NotificationsNone, "Inbox")
-                    )
-                    items.forEach { (t, icon, label) ->
-                        val selected = tab == t
-                        val unread = inbox.count { !it.read }
-                        NavigationBarItem(
-                            selected = selected,
-                            onClick = { vm.selectTab(t) },
-                            icon = {
-                                if (t == MainTab.INBOX && unread > 0) {
-                                    BadgedBox(badge = { Badge(containerColor = c.red) { Text("$unread") } }) {
-                                        Icon(icon, label, modifier = Modifier.size(22.dp))
-                                    }
-                                } else Icon(icon, label, modifier = Modifier.size(22.dp))
-                            },
-                            label = { Text(label, fontSize = 10.sp, maxLines = 1) },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = c.text,
-                                selectedTextColor = c.text,
-                                indicatorColor = c.surfaceHigh,
-                                unselectedIconColor = c.subtext,
-                                unselectedTextColor = c.subtext
-                            )
-                        )
-                    }
-                }
-            }
+            snackbarHost = { SnackbarHost(snackbar) }
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) {
-                when (tab) {
-                    MainTab.CHAT -> ChatScreen(vm, onOpenDrawer = { scope.launch { drawerState.open() } })
-                    MainTab.WEB -> WebAiScreen(vm)
-                    MainTab.PROJECTS -> ProjectsScreen(vm)
-                    MainTab.TOOLS -> ToolsScreen(vm)
-                    MainTab.INBOX -> InboxScreen(vm)
-                    MainTab.SETTINGS -> SettingsScreen(vm)
+                AnimatedContent(
+                    targetState = tab,
+                    transitionSpec = {
+                        (fadeIn(tween(160)) + slideInHorizontally({ it / 5 }, tween(160))) togetherWith
+                            (fadeOut(tween(110)) + slideOutHorizontally({ -it / 5 }, tween(110)))
+                    },
+                    label = "tab"
+                ) { t ->
+                    when (t) {
+                        MainTab.CHAT -> ChatScreen(vm, onOpenDrawer = { scope.launch { drawerState.open() } })
+                        MainTab.WEB -> WebAiScreen(vm)
+                        MainTab.PROJECTS -> ProjectsScreen(vm)
+                        MainTab.TOOLS -> ToolsScreen(vm)
+                        MainTab.SAVED -> SavedScreen(vm)
+                        MainTab.INBOX -> InboxScreen(vm)
+                        MainTab.SETTINGS -> SettingsScreen(vm)
+                    }
                 }
             }
         }
@@ -171,30 +152,28 @@ private fun DrawerContent(
     chats: List<Chat>,
     search: String,
     onSearch: (String) -> Unit,
+    currentTab: MainTab,
+    unread: Int,
     onNewChat: () -> Unit,
     onOpenChat: (String) -> Unit,
     onDeleteChat: (String) -> Unit,
-    onOpenProjects: () -> Unit,
-    onOpenSettings: () -> Unit
+    onGo: (MainTab) -> Unit
 ) {
     val c = LocalPetaColors.current
     val filtered = chats.filter { search.isBlank() || it.title.contains(search, true) }
-    Column(Modifier.fillMaxSize().statusBarsPadding().padding(14.dp)) {
+    Column(Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 14.dp, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier.size(30.dp).background(c.text, CircleShape),
                 contentAlignment = Alignment.Center
-            ) { Text("P", color = c.bg, fontWeight = FontWeight.Bold, fontSize = 15.sp) }
+            ) { Text("T", color = c.bg, fontWeight = FontWeight.Bold, fontSize = 15.sp) }
             Spacer(Modifier.width(10.dp))
-            Text("Peta", color = c.text, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            IconButton(onClick = onOpenProjects) {
-                Icon(Icons.Filled.Folder, "Projects", tint = c.subtext, modifier = Modifier.size(20.dp))
-            }
-            IconButton(onClick = onOpenSettings) {
+            Text("TSRK", color = c.text, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            IconButton(onClick = { onGo(MainTab.SETTINGS) }) {
                 Icon(Icons.Filled.Settings, "Settings", tint = c.subtext, modifier = Modifier.size(20.dp))
             }
         }
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(12.dp))
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(c.text).clickable { onNewChat() }
                 .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -221,7 +200,14 @@ private fun DrawerContent(
                 )
             }
         }
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(10.dp))
+        DrawerNavItem(Icons.Filled.ChatBubbleOutline, "Chat", currentTab == MainTab.CHAT) { onGo(MainTab.CHAT) }
+        DrawerNavItem(Icons.Filled.Language, "Web AI", currentTab == MainTab.WEB) { onGo(MainTab.WEB) }
+        DrawerNavItem(Icons.Filled.Folder, "Projects", currentTab == MainTab.PROJECTS) { onGo(MainTab.PROJECTS) }
+        DrawerNavItem(Icons.Filled.Terminal, "Tools", currentTab == MainTab.TOOLS) { onGo(MainTab.TOOLS) }
+        DrawerNavItem(Icons.Filled.Bookmark, "Saved", currentTab == MainTab.SAVED) { onGo(MainTab.SAVED) }
+        DrawerNavItem(Icons.Filled.NotificationsNone, "Inbox", currentTab == MainTab.INBOX, unread) { onGo(MainTab.INBOX) }
+        Spacer(Modifier.height(8.dp))
         Text("Recent", color = c.subtext, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(4.dp))
         LazyColumn(Modifier.fillMaxSize()) {
@@ -247,5 +233,33 @@ private fun DrawerContent(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DrawerNavItem(
+    icon: ImageVector,
+    label: String,
+    selected: Boolean,
+    badge: Int = 0,
+    onClick: () -> Unit
+) {
+    val c = LocalPetaColors.current
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+            .background(if (selected) c.surfaceHigh else androidx.compose.ui.graphics.Color.Transparent)
+            .clickable { onClick() }
+            .padding(horizontal = 12.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (badge > 0) {
+            BadgedBox(badge = { Badge(containerColor = c.red) { Text("$badge") } }) {
+                Icon(icon, label, tint = if (selected) c.text else c.subtext, modifier = Modifier.size(20.dp))
+            }
+        } else {
+            Icon(icon, label, tint = if (selected) c.text else c.subtext, modifier = Modifier.size(20.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        Text(label, color = if (selected) c.text else c.subtext, fontSize = 14.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
     }
 }

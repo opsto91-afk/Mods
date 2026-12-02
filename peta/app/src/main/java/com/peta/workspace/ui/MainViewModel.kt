@@ -20,6 +20,8 @@ import com.peta.workspace.data.Message
 import com.peta.workspace.data.Project
 import com.peta.workspace.data.ProjectStore
 import com.peta.workspace.data.Role
+import com.peta.workspace.data.SavedEntry
+import com.peta.workspace.data.SavedStore
 import com.peta.workspace.data.ScheduledTask
 import com.peta.workspace.data.ScheduleStore
 import com.peta.workspace.data.SettingsStore
@@ -158,8 +160,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             MainTab.PROJECTS -> _projects.value = ProjectStore.list(c)
             MainTab.INBOX -> { _inbox.value = InboxStore.list(c); InboxStore.list(c).filter { !it.read }.forEach { InboxStore.markRead(c, it.id) } }
             MainTab.TOOLS -> refreshFiles()
+            MainTab.SAVED -> refreshSaved()
             MainTab.SETTINGS -> _aiSettings.value = AiSettingsStore.load(c)
         }
+    }
+
+    /** Save chat JSON and mirror it to the Saved folder as a .txt file. */
+    private fun persist(chat: Chat): Chat {
+        val savedChat = ChatStore.save(c, chat)
+        SavedStore.sync(c, savedChat)
+        return savedChat
     }
 
     fun clearToast() { _toast.value = null }
@@ -186,9 +196,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun renameChat(id: String, title: String) {
-        ChatStore.rename(c, id, title)
+        ChatStore.get(c, id)?.let { persist(it.copy(title = title)) }
         _chats.value = ChatStore.list(c)
         if (_current.value?.id == id) _current.value = ChatStore.get(c, id)
+        refreshSaved()
     }
 
     fun setDraft(s: String) { _draft.value = s }
@@ -218,7 +229,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             messages = chat.messages + userMsg,
             title = if (chat.messages.isEmpty() && text.isNotBlank()) text.take(42) else chat.title
         )
-        _current.value = ChatStore.save(c, base)
+        _current.value = persist(base)
         _chats.value = ChatStore.list(c)
         _draft.value = ""
         _attachments.value = emptyList()
@@ -245,68 +256,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 modelTag = "${settings.preset.name} · ${settings.model}"
             )
             val latest = _current.value ?: base
-            _current.value = ChatStore.save(c, latest.copy(messages = latest.messages + assistant))
+            _current.value = persist(latest.copy(messages = latest.messages + assistant))
             _chats.value = ChatStore.list(c)
             _busy.value = false
             _liveText.value = ""
             _liveTools.value = emptyList()
-        }
-    }
-
-    fun askAllAIs() {
-        val chat = _current.value ?: return
-        val prompt = _draft.value.trim()
-        if (prompt.isBlank() || _busy.value) return
-        _draft.value = ""
-        val userMsg = Message(role = Role.USER, text = prompt)
-        val base = chat.copy(
-            messages = chat.messages + userMsg,
-            title = if (chat.messages.isEmpty()) prompt.take(42) else chat.title
-        )
-        _current.value = ChatStore.save(c, base)
-        _chats.value = ChatStore.list(c)
-        agentJob?.cancel()
-        agentJob = viewModelScope.launch(Dispatchers.IO) {
-            _busy.value = true
-            val configured = AiSettingsStore.configuredProviders(c).filter { it.id != "local_builtin" }
-            val answers = mutableListOf<String>()
-            for (preset in configured) {
-                _liveText.value = "Asking ${preset.name}…"
-                val s = AiSettingsStore.load(c).let { st ->
-                    st.copy(
-                        providerId = preset.id, protocol = preset.protocol,
-                        baseUrl = c.getSharedPreferences("peta_ai_settings", android.content.Context.MODE_PRIVATE)
-                            .getString("url_${preset.id}", preset.baseUrl) ?: preset.baseUrl,
-                        apiKey = c.getSharedPreferences("peta_ai_settings", android.content.Context.MODE_PRIVATE)
-                            .getString("key_${preset.id}", "") ?: "",
-                        model = c.getSharedPreferences("peta_ai_settings", android.content.Context.MODE_PRIVATE)
-                            .getString("model_${preset.id}", preset.defaultModel) ?: preset.defaultModel,
-                        maxAgentSteps = 1
-                    )
-                }
-                val res = AgentEngine.run(c, Chat(), prompt, settings = s)
-                answers.add("### ${preset.name} · ${s.model}\n" + if (res.error) "_Error: ${res.text.lineSequence().firstOrNull()}_" else res.text)
-            }
-            val managerPrompt = buildString {
-                appendLine("User asked: $prompt")
-                appendLine()
-                answers.forEach { appendLine(it); appendLine() }
-                appendLine("You are the manager. Compare these answers, remove disagreement, and give one clear final conclusion. Mention which answer was strongest.")
-            }
-            _liveText.value = "Manager is comparing answers…"
-            val manager = AgentEngine.run(c, Chat(), managerPrompt, settings = AiSettingsStore.load(c).copy(maxAgentSteps = 1))
-            val final = buildString {
-                answers.forEach { appendLine(it); appendLine() }
-                appendLine("---")
-                appendLine("### Manager conclusion")
-                append(manager.text)
-            }
-            val assistant = Message(role = Role.ASSISTANT, text = final, modelTag = "Ask all · ${configured.size} AIs")
-            val latest = _current.value ?: base
-            _current.value = ChatStore.save(c, latest.copy(messages = latest.messages + assistant))
-            _chats.value = ChatStore.list(c)
-            _busy.value = false
-            _liveText.value = ""
         }
     }
 
@@ -323,7 +277,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val lastUser = chat.messages.lastOrNull { it.role == Role.USER } ?: return
         val idx = chat.messages.indexOfLast { it.id == lastUser.id }
         val trimmed = chat.messages.take(idx)
-        _current.value = ChatStore.save(c, chat.copy(messages = trimmed))
+        _current.value = persist(chat.copy(messages = trimmed))
         _draft.value = lastUser.text
         send()
     }
@@ -333,7 +287,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val updated = chat.copy(messages = chat.messages.map {
             if (it.id == messageId) it.copy(liked = if (it.liked == like) null else like) else it
         })
-        _current.value = ChatStore.save(c, updated)
+        _current.value = persist(updated)
     }
 
     fun toggleBookmark(messageId: String) {
@@ -341,13 +295,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val updated = chat.copy(messages = chat.messages.map {
             if (it.id == messageId) it.copy(bookmarked = !it.bookmarked) else it
         })
-        _current.value = ChatStore.save(c, updated)
-        toast(if (updated.messages.first { it.id == messageId }.bookmarked) "Saved" else "Removed")
+        _current.value = persist(updated)
+        toast(if (updated.messages.first { it.id == messageId }.bookmarked) "Saved to Saved folder" else "Removed")
     }
 
     fun deleteMessage(messageId: String) {
         val chat = _current.value ?: return
-        _current.value = ChatStore.save(c, chat.copy(messages = chat.messages.filterNot { it.id == messageId }))
+        _current.value = persist(chat.copy(messages = chat.messages.filterNot { it.id == messageId }))
     }
 
     // ---------- Web AI ----------
@@ -519,6 +473,69 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             WorkspaceFiles.importUri(c, uri, _currentFolder.value)
             refreshFiles()
+        }
+    }
+
+    // ---------- Workspace folder (SAF) ----------
+    fun setWorkspaceFolder(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                c.contentResolver.takePersistableUriPermission(
+                    uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            }
+            WorkspaceFiles.setTreeUri(c, uri)
+            _currentFolder.value = ""
+            refreshFiles()
+            toast("Folder set — TSRK can now use it")
+        }
+    }
+
+    fun clearWorkspaceFolder() {
+        WorkspaceFiles.setTreeUri(c, null)
+        _currentFolder.value = ""
+        refreshFiles()
+        toast("Using default workspace folder")
+    }
+
+    fun workspaceFolderLabel(): String {
+        val uri = WorkspaceFiles.treeUri(c)
+        return if (uri != null) {
+            runCatching {
+                androidx.documentfile.provider.DocumentFile.fromTreeUri(c, uri)?.name ?: uri.toString()
+            }.getOrDefault(uri.toString())
+        } else PetaPaths.defaultWorkspace(c).absolutePath
+    }
+
+    // ---------- Per-chat Web AI tab ----------
+    fun setChatWebTab(tabId: String?) {
+        val chat = _current.value ?: return
+        _current.value = persist(chat.copy(webTabId = tabId))
+        val tab = _webTabs.value.firstOrNull { it.id == tabId }
+        toast(if (tab != null) "Web AI: ${tab.title}" else "Web AI: none")
+    }
+
+    // ---------- Saved ----------
+    fun refreshSaved() {
+        _saved.value = SavedStore.list(c)
+    }
+
+    fun readSaved(fileName: String): String = SavedStore.read(c, fileName)
+
+    fun deleteSaved(fileName: String) {
+        SavedStore.delete(c, fileName)
+        refreshSaved()
+        toast("Deleted")
+    }
+
+    fun openSavedChat(entry: SavedEntry) {
+        val chat = entry.chatId.takeIf { it.isNotBlank() }?.let { ChatStore.get(c, it) }
+        if (chat != null) {
+            openChat(chat.id)
+            toast("Chat opened")
+        } else {
+            toast("Chat was deleted — text file is kept here")
         }
     }
 }

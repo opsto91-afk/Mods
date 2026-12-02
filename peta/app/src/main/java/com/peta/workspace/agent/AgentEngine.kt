@@ -45,7 +45,17 @@ object AgentEngine {
         val fullUser = if (attachmentsText.isBlank()) userText else "$userText\n\n$attachmentsText"
         history.add(AgentTurnItem.User(fullUser))
 
-        val tools = PetaTools.schemas()
+        val tools = PetaTools.schemas(context).toMutableList()
+        // Merge MCP server tools (default server + custom MCP connectors)
+        for (server in com.peta.workspace.mcp.McpStore.allServers(context)) {
+            runCatching {
+                val client = com.peta.workspace.mcp.McpClient(server.url, server.token)
+                client.initialize()
+                client.listTools().forEach { t ->
+                    tools.add(com.peta.workspace.ai.ToolSchema("mcp_${server.safeName}_${t.name}", t.description, t.schema))
+                }
+            }
+        }
         val recorded = mutableListOf<ToolActivity>()
         var accumulated = ""
         var openUrl: String? = null
@@ -79,7 +89,7 @@ object AgentEngine {
                     val idx = recorded.lastIndex
                     listener?.onUpdate(accumulated, recorded.toList(), step)
                     val start = System.currentTimeMillis()
-                    val out = PetaTools.execute(context, tc)
+                    val out = PetaTools.execute(context, tc, chat.id)
                     if (out.startsWith("OPEN_URL:")) openUrl = out.removePrefix("OPEN_URL:")
                     val isError = out.startsWith("ERROR")
                     recorded[idx] = running.copy(

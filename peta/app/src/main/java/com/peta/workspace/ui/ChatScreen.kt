@@ -45,6 +45,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Check
@@ -112,12 +117,18 @@ fun ChatScreen(vm: MainViewModel, onOpenDrawer: () -> Unit) {
     val listState = rememberLazyListState()
     val context = LocalContext.current
     var showModelMenu by remember { mutableStateOf(false) }
-    var showAttachMenu by remember { mutableStateOf(false) }
+    var showWebMenu by remember { mutableStateOf(false) }
+    var attachType by remember { mutableStateOf("*/*") }
+    val webTabs by vm.webTabs.collectAsState()
     var renameTarget by remember { mutableStateOf<Chat?>(null) }
     var renameText by remember { mutableStateOf("") }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) vm.addAttachments(uris)
+    }
+    fun pickAttach(mime: String) {
+        attachType = mime
+        picker.launch(arrayOf(mime))
     }
 
     val messages = chat?.messages.orEmpty()
@@ -149,7 +160,7 @@ fun ChatScreen(vm: MainViewModel, onOpenDrawer: () -> Unit) {
         )
     }
 
-    Column(Modifier.fillMaxSize().background(c.bg).statusBarsPadding().imePadding()) {
+    Column(Modifier.fillMaxSize().background(c.bg).imePadding()) {
         // Top bar
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
@@ -158,7 +169,7 @@ fun ChatScreen(vm: MainViewModel, onOpenDrawer: () -> Unit) {
             IconButton(onClick = onOpenDrawer) { Icon(Icons.Filled.Menu, "Menu", tint = c.text) }
             Column(Modifier.weight(1f)) {
                 Text(
-                    chat?.title?.ifBlank { "New chat" } ?: "Peta",
+                    chat?.title?.ifBlank { "New chat" } ?: "TSRK",
                     color = c.text, fontWeight = FontWeight.SemiBold, fontSize = 16.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
@@ -195,6 +206,35 @@ fun ChatScreen(vm: MainViewModel, onOpenDrawer: () -> Unit) {
                     )
                 }
             }
+            Box {
+                IconButton(onClick = { showWebMenu = true }) {
+                    Icon(
+                        Icons.Filled.Language, "Web AI tab",
+                        tint = if (chat?.webTabId != null) c.accent else c.subtext
+                    )
+                }
+                DropdownMenu(
+                    expanded = showWebMenu, onDismissRequest = { showWebMenu = false },
+                    modifier = Modifier.background(c.surface)
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("No Web AI", color = c.text) },
+                        onClick = { vm.setChatWebTab(null); showWebMenu = false },
+                        trailingIcon = { if (chat?.webTabId == null) Icon(Icons.Filled.Check, null, tint = c.accent) }
+                    )
+                    webTabs.forEach { t ->
+                        DropdownMenuItem(
+                            text = { Text(t.title, color = c.text) },
+                            onClick = { vm.setChatWebTab(t.id); showWebMenu = false },
+                            trailingIcon = { if (t.id == chat?.webTabId) Icon(Icons.Filled.Check, null, tint = c.accent) }
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = { Text("Open Web AI", color = c.accent) },
+                        onClick = { showWebMenu = false; vm.selectTab(MainTab.WEB) }
+                    )
+                }
+            }
             IconButton(onClick = {
                 renameTarget = chat
                 renameText = chat?.title.orEmpty()
@@ -221,7 +261,7 @@ fun ChatScreen(vm: MainViewModel, onOpenDrawer: () -> Unit) {
                             Column {
                                 if (liveTools.isNotEmpty()) ToolTimeline(liveTools)
                                 if (liveText.isNotBlank()) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) { TypingDot(); Spacer(Modifier.width(6.dp)); Text("Peta", color = c.subtext, fontSize = 11.sp) }
+                                    Row(verticalAlignment = Alignment.CenterVertically) { TypingDot(); Spacer(Modifier.width(6.dp)); Text("TSRK", color = c.subtext, fontSize = 11.sp) }
                                     MarkdownText(liveText, modifier = Modifier.padding(top = 4.dp), fontSize = 15f)
                                 } else {
                                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 8.dp)) {
@@ -242,12 +282,11 @@ fun ChatScreen(vm: MainViewModel, onOpenDrawer: () -> Unit) {
             draft = draft,
             onDraft = vm::setDraft,
             busy = busy,
-            attachments = attachments.map { it.name },
+            attachments = attachments,
             onRemoveAttachment = { idx -> attachments.getOrNull(idx)?.let { vm.removeAttachment(it.path) } },
             onSend = { vm.send() },
             onStop = { vm.stop() },
-            onAttach = { picker.launch(arrayOf("*/*")) },
-            onAskAll = { vm.askAllAIs() },
+            onAttach = { mime -> pickAttach(mime) },
             sendOnEnter = SettingsStore.sendWithEnter(context)
         )
     }
@@ -267,7 +306,7 @@ private fun EmptyState(onSuggestion: (String) -> Unit) {
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text("Peta", color = c.text, fontSize = 32.sp, fontWeight = FontWeight.Bold)
+        Text("TSRK", color = c.text, fontSize = 32.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(6.dp))
         Text("Your private AI workspace", color = c.subtext, fontSize = 14.sp)
         Spacer(Modifier.height(26.dp))
@@ -302,7 +341,7 @@ private fun MessageRow(msg: Message, vm: MainViewModel) {
     var menu by remember { mutableStateOf(false) }
     val copy = { text: String ->
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(ClipData.newPlainText("Peta", text))
+        cm.setPrimaryClip(ClipData.newPlainText("TSRK", text))
     }
     val share = {
         val intent = Intent(Intent.ACTION_SEND).apply {
@@ -349,10 +388,10 @@ private fun MessageRow(msg: Message, vm: MainViewModel) {
                     Box(
                         Modifier.size(22.dp).background(c.text, CircleShape),
                         contentAlignment = Alignment.Center
-                    ) { Text("P", color = c.bg, fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+                    ) { Text("T", color = c.bg, fontWeight = FontWeight.Bold, fontSize = 12.sp) }
                     Spacer(Modifier.width(7.dp))
                     Text(
-                        msg.modelTag.ifBlank { "Peta" }, color = c.subtext, fontSize = 11.sp,
+                        msg.modelTag.ifBlank { "TSRK" }, color = c.subtext, fontSize = 11.sp,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
                     )
                     Text(
@@ -454,25 +493,34 @@ private fun Composer(
     draft: String,
     onDraft: (String) -> Unit,
     busy: Boolean,
-    attachments: List<String>,
+    attachments: List<PendingAttachment>,
     onRemoveAttachment: (Int) -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit,
-    onAttach: () -> Unit,
-    onAskAll: () -> Unit,
+    onAttach: (String) -> Unit,
     sendOnEnter: Boolean
 ) {
     val c = LocalPetaColors.current
     Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
         if (attachments.isNotEmpty()) {
             Row(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
-                attachments.forEachIndexed { i, name ->
+                attachments.forEachIndexed { i, att ->
                     Surface(
                         color = c.surfaceHigh, shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.padding(end = 6.dp)
                     ) {
-                        Row(Modifier.padding(start = 10.dp, end = 4.dp, top = 5.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(name, color = c.text, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 130.dp))
+                        Row(Modifier.padding(start = 8.dp, end = 4.dp, top = 5.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                when {
+                                    att.mimeType.startsWith("image") -> Icons.Filled.Image
+                                    att.mimeType.startsWith("video") -> Icons.Filled.Videocam
+                                    att.mimeType.startsWith("audio") -> Icons.Filled.AudioFile
+                                    else -> Icons.Filled.Description
+                                },
+                                null, tint = c.accent, modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            Text(att.name, color = c.text, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 120.dp))
                             IconButton(onClick = { onRemoveAttachment(i) }, modifier = Modifier.size(22.dp)) {
                                 Icon(Icons.Filled.Close, "Remove", tint = c.subtext, modifier = Modifier.size(13.dp))
                             }
@@ -486,15 +534,37 @@ private fun Composer(
             border = androidx.compose.foundation.BorderStroke(1.dp, c.border),
             modifier = Modifier.fillMaxWidth()
         ) {
+            var attachMenu by remember { mutableStateOf(false) }
             Row(Modifier.padding(start = 4.dp, end = 6.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.Bottom) {
-                IconButton(onClick = onAttach, modifier = Modifier.size(40.dp)) {
-                    Icon(Icons.Filled.AttachFile, "Attach", tint = c.subtext, modifier = Modifier.size(20.dp))
-                }
-                Box(
-                    Modifier.size(34.dp).clip(CircleShape).clickable { onAskAll() },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("All", color = c.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Box {
+                    IconButton(onClick = { attachMenu = true }, modifier = Modifier.size(40.dp)) {
+                        Icon(Icons.Filled.AttachFile, "Attach", tint = c.subtext, modifier = Modifier.size(20.dp))
+                    }
+                    DropdownMenu(
+                        expanded = attachMenu, onDismissRequest = { attachMenu = false },
+                        modifier = Modifier.background(c.surface)
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Photos", color = c.text) },
+                            leadingIcon = { Icon(Icons.Filled.Image, null, tint = c.subtext, modifier = Modifier.size(18.dp)) },
+                            onClick = { attachMenu = false; onAttach("image/*") }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Video", color = c.text) },
+                            leadingIcon = { Icon(Icons.Filled.Videocam, null, tint = c.subtext, modifier = Modifier.size(18.dp)) },
+                            onClick = { attachMenu = false; onAttach("video/*") }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Audio", color = c.text) },
+                            leadingIcon = { Icon(Icons.Filled.AudioFile, null, tint = c.subtext, modifier = Modifier.size(18.dp)) },
+                            onClick = { attachMenu = false; onAttach("audio/*") }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Files", color = c.text) },
+                            leadingIcon = { Icon(Icons.Filled.Description, null, tint = c.subtext, modifier = Modifier.size(18.dp)) },
+                            onClick = { attachMenu = false; onAttach("*/*") }
+                        )
+                    }
                 }
                 BasicTextField(
                     value = draft,

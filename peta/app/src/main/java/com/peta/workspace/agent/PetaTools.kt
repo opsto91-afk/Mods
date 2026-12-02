@@ -3,13 +3,19 @@ package com.peta.workspace.agent
 import android.content.Context
 import com.peta.workspace.ai.ToolCallSpec
 import com.peta.workspace.ai.ToolSchema
+import com.peta.workspace.connectors.ConnectorTools
 import com.peta.workspace.core.PetaPaths
+import com.peta.workspace.data.ChatStore
 import com.peta.workspace.data.InboxItem
 import com.peta.workspace.data.InboxStore
 import com.peta.workspace.data.ScheduledTask
 import com.peta.workspace.data.ScheduleStore
 import com.peta.workspace.files.WorkspaceFiles
+import com.peta.workspace.mcp.McpClient
+import com.peta.workspace.mcp.McpStore
 import com.peta.workspace.terminal.ShellExecutor
+import com.peta.workspace.web.WebAiBridge
+import com.peta.workspace.web.WebTabStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -27,7 +33,12 @@ object PetaTools {
         .followRedirects(true)
         .build()
 
-    fun schemas(): List<ToolSchema> = listOf(
+    fun schemas(c: Context): List<ToolSchema> = listOf(
+        ToolSchema("web_ai_ask", "Ask a question to an open, logged-in Web AI tab (Claude, ChatGPT, Grok, Gemini...) and get its answer. Uses the Web AI tab assigned to this chat, or the first open tab.", obj(mapOf(
+            "prompt" to str("Question to ask the Web AI")
+        ), required = listOf("prompt"))),
+        ToolSchema("web_ai_read", "Read the current page text of an open Web AI tab (or a connected web service like Gmail/Drive opened as a tab).", obj(emptyMap())),
+    ) + ConnectorTools.schemas(c) + listOf(
         ToolSchema("fs_list", "List files in a workspace folder.", obj(mapOf("path" to str("Folder path, empty for root")))),
         ToolSchema("fs_read", "Read a text file with line numbers.", obj(mapOf(
             "path" to str("File path"), "start_line" to int("First line, default 1"), "max_lines" to int("Max lines, default 250")
@@ -66,7 +77,11 @@ object PetaTools {
         ToolSchema("open_url", "Ask the app to open a URL for the user.", obj(mapOf("url" to str("URL to open")), required = listOf("url")))
     )
 
-    fun summarize(name: String, args: JSONObject): String = when (name) {
+    fun summarize(name: String, args: JSONObject): String = when {
+        name == "web_ai_ask" -> "Ask Web AI: ${args.optString("prompt").take(70)}"
+        name == "web_ai_read" -> "Read Web AI tab"
+        name.startsWith("mcp_") -> "MCP: ${name.removePrefix("mcp_")}"
+        else -> ConnectorTools.summarize(name, args).takeIf { it != name } ?: when (name) {
         "fs_list" -> "List ${args.optString("path").ifBlank { "workspace" }}"
         "fs_read" -> "Read ${args.optString("path")}"
         "fs_search" -> "Search ${args.optString("pattern")} in ${args.optString("path")}"
@@ -83,12 +98,25 @@ object PetaTools {
         "workspace_info" -> "Workspace info"
         "open_url" -> "Open ${args.optString("url").take(80)}"
         else -> name
+        }
     }
 
-    suspend fun execute(c: Context, call: ToolCallSpec): String = withContext(Dispatchers.IO) {
+    suspend fun execute(c: Context, call: ToolCallSpec, chatId: String? = null): String = withContext(Dispatchers.IO) {
         val a = call.args
         runCatching {
+            ConnectorTools.execute(c, call)?.let { return@runCatching it }
+            if (call.name.startsWith("mcp_")) return@runCatching mcpCall(c, call)
             when (call.name) {
+                "web_ai_ask" -> {
+                    val tabId = resolveWebTabId(c, chatId)
+                        ?: return@runCatching "ERROR: no Web AI tab assigned to this chat and no tab open. Open Web AI, log in, and assign a tab to this chat."
+                    WebAiBridge.ask(tabId, a.getString("prompt"))
+                }
+                "web_ai_read" -> {
+                    val tabId = resolveWebTabId(c, chatId)
+                        ?: return@runCatching "ERROR: no Web AI tab open. Open Web AI first."
+                    WebAiBridge.readPage(tabId)
+                }
                 "fs_list" -> {
                     val items = WorkspaceFiles.list(c, a.optString("path"))
                     if (items.isEmpty()) "(empty)"
@@ -137,7 +165,7 @@ object PetaTools {
     private fun webSearch(query: String): String {
         val q = URLEncoder.encode(query, "UTF-8")
         val req = Request.Builder().url("https://html.duckduckgo.com/html/?q=$q")
-            .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) Peta/1.0").get().build()
+            .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) TSRK/1.0").get().build()
         http.newCall(req).execute().use { r ->
             val body = r.body?.string().orEmpty()
             if (!r.isSuccessful) return "ERROR: search HTTP ${r.code}"
@@ -156,7 +184,7 @@ object PetaTools {
     private fun webFetch(url: String): String {
         require(url.startsWith("http://") || url.startsWith("https://")) { "Only http/https URLs" }
         val req = Request.Builder().url(url)
-            .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) Peta/1.0").get().build()
+            .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) TSRK/1.0").get().build()
         http.newCall(req).execute().use { r ->
             val body = r.body?.string().orEmpty()
             if (!r.isSuccessful) return "ERROR: HTTP ${r.code}"
@@ -174,7 +202,7 @@ object PetaTools {
 
     private fun download(c: Context, url: String, filename: String): String {
         require(url.startsWith("https://") || url.startsWith("http://")) { "Only http/https URLs" }
-        val req = Request.Builder().url(url).header("User-Agent", "Peta/1.0").get().build()
+        val req = Request.Builder().url(url).header("User-Agent", "TSRK/1.0").get().build()
         http.newCall(req).execute().use { r ->
             if (!r.isSuccessful) return "ERROR: HTTP ${r.code}"
             val rawName = filename.ifBlank { url.substringBefore('?').substringAfterLast('/') }
@@ -184,6 +212,25 @@ object PetaTools {
             r.body?.byteStream()?.use { input -> out.outputStream().use { input.copyTo(it) } }
             return "Saved ${out.absolutePath} (${out.length()} bytes)"
         }
+    }
+
+    private fun resolveWebTabId(c: Context, chatId: String?): String? {
+        if (chatId != null) {
+            val chat = ChatStore.get(c, chatId)
+            val assigned = chat?.webTabId
+            if (assigned != null && WebAiBridge.isOpen(assigned)) return assigned
+        }
+        return null
+    }
+
+    private suspend fun mcpCall(c: Context, call: ToolCallSpec): String {
+        val rest = call.name.removePrefix("mcp_")
+        val server = McpStore.allServers(c).firstOrNull { rest.startsWith(it.safeName + "_") }
+            ?: return "ERROR: MCP server not found for tool ${call.name}"
+        val toolName = rest.removePrefix(server.safeName + "_")
+        val client = McpClient(server.url, server.token)
+        client.initialize()
+        return client.callTool(toolName, call.args)
     }
 
     private fun str(d: String) = JSONObject().put("type", "string").put("description", d)

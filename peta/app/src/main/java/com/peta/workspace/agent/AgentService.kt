@@ -94,7 +94,7 @@ class AgentService : Service() {
     private fun notification(text: String): Notification =
         NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle("Peta")
+            .setContentTitle("TSRK")
             .setContentText(text)
             .setOngoing(true)
             .setContentIntent(openAppIntent())
@@ -144,7 +144,7 @@ class AgentService : Service() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val nm = context.getSystemService(NotificationManager::class.java)
                 nm?.createNotificationChannel(
-                    NotificationChannel(CHANNEL_ID, "Peta background work", NotificationManager.IMPORTANCE_LOW)
+                    NotificationChannel(CHANNEL_ID, "TSRK background work", NotificationManager.IMPORTANCE_LOW)
                 )
             }
         }

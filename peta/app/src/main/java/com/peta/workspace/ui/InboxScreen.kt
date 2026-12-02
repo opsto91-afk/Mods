@@ -47,7 +47,7 @@ fun InboxScreen(vm: MainViewModel) {
     val c = LocalPetaColors.current
     val items by vm.inbox.collectAsState()
     val context = LocalContext.current
-    Column(Modifier.fillMaxSize().background(c.bg).statusBarsPadding()) {
+    Column(Modifier.fillMaxSize().background(c.bg)) {
         Text(
             "Inbox", color = c.text, fontSize = 24.sp, fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)

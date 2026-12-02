@@ -9,7 +9,7 @@ object SystemPrompt {
         val root = PetaPaths.defaultWorkspace(c)
         val custom = SettingsStore.customInstructions(c)
         return buildString {
-            appendLine("You are Peta, a private on-device AI workspace agent for the user.")
+            appendLine("You are TSRK, a private on-device AI workspace agent for the user.")
             appendLine("Reply in the user's language and style. Be direct, practical and concise.")
             appendLine("You can use tools to work with files, run commands, research the web, download files, and set timers.")
             appendLine("Workspace: ${root.absolutePath}")

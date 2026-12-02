@@ -82,6 +82,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.peta.workspace.data.InboxItem
 import com.peta.workspace.data.InboxStore
 import com.peta.workspace.ui.theme.LocalPetaColors
+import com.peta.workspace.web.WebAiBridge
 import com.peta.workspace.web.WebAiPreset
 import com.peta.workspace.web.WebTab
 
@@ -100,6 +101,10 @@ fun WebAiScreen(vm: MainViewModel) {
     var renameText by remember { mutableStateOf("") }
     var menuFor by remember { mutableStateOf<WebTab?>(null) }
     val holders = remember { mutableStateMapOf<String, WebViewHolder>() }
+    DisposableEffect(tabs) {
+        WebAiBridge.retainOnly(tabs.map { it.id }.toSet())
+        onDispose { }
+    }
 
     if (showPicker) {
         WebAiPicker(
@@ -141,7 +146,7 @@ fun WebAiScreen(vm: MainViewModel) {
         )
     }
 
-    Column(Modifier.fillMaxSize().background(c.bg).statusBarsPadding()) {
+    Column(Modifier.fillMaxSize().background(c.bg)) {
         // Tab strip
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 6.dp),
@@ -230,7 +235,7 @@ private fun WebSessionView(vm: MainViewModel, tab: WebTab, holders: MutableMap<S
                     javaScriptCanOpenWindowsAutomatically = true
                     setSupportMultipleWindows(false)
                     mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                    userAgentString = userAgentString.replace("; wv", "") + " PetaWebAI/1.0"
+                    userAgentString = userAgentString.replace("; wv", "") + " TSRKWebAI/1.0"
                     cacheMode = WebSettings.LOAD_DEFAULT
                     useWideViewPort = true
                     loadWithOverviewMode = true
@@ -250,6 +255,7 @@ private fun WebSessionView(vm: MainViewModel, tab: WebTab, holders: MutableMap<S
             WebViewHolder(wv)
         }
     }
+    WebAiBridge.register(tab.id, holder.webView)
 
     DisposableEffect(tab.id) {
         val wv = holder.webView
@@ -350,6 +356,10 @@ private fun WebSessionView(vm: MainViewModel, tab: WebTab, holders: MutableMap<S
                         onClick = { menu = false; showSendBar = true }
                     )
                     DropdownMenuItem(
+                        text = { Text("Use for this chat", color = c.text) },
+                        onClick = { menu = false; vm.setChatWebTab(tab.id) }
+                    )
+                    DropdownMenuItem(
                         text = { Text("Desktop site", color = c.text) },
                         onClick = {
                             menu = false
@@ -391,7 +401,7 @@ private fun WebSessionView(vm: MainViewModel, tab: WebTab, holders: MutableMap<S
         if (showSendBar) {
             Surface(color = c.surface, tonalElevation = 0.dp) {
                 Column(Modifier.fillMaxWidth().padding(10.dp)) {
-                    Text("Ask Peta about this page", color = c.subtext, fontSize = 11.sp, modifier = Modifier.padding(bottom = 6.dp))
+                    Text("Ask TSRK about this page", color = c.subtext, fontSize = 11.sp, modifier = Modifier.padding(bottom = 6.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         BasicTextField(
                             value = prompt, onValueChange = { prompt = it },

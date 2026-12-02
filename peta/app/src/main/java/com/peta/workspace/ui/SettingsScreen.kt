@@ -28,7 +28,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -72,7 +76,9 @@ import com.peta.workspace.ai.BUILTIN_PROVIDERS
 import com.peta.workspace.ai.LocalLlama
 import com.peta.workspace.ai.ReasoningEffort
 import com.peta.workspace.ai.ToolCallMode
+import com.peta.workspace.connectors.ConnectorKind
 import com.peta.workspace.connectors.ConnectorRegistry
+import com.peta.workspace.connectors.ConnectorStore
 import com.peta.workspace.data.SettingsStore
 import com.peta.workspace.ui.theme.LocalPetaColors
 
@@ -84,7 +90,7 @@ fun SettingsScreen(vm: MainViewModel) {
     when (section) {
         "providers" -> ProviderSettings(vm, onBack = { section = "home" })
         "models" -> LocalModelsPane(vm, onBack = { section = "home" })
-        "connectors" -> ConnectorsPane(onBack = { section = "home" })
+        "connectors" -> ConnectorsPane(vm, onBack = { section = "home" })
         "general" -> GeneralSettings(vm, onBack = { section = "home" })
         else -> SettingsHome(vm, onOpen = { section = it })
     }
@@ -95,7 +101,7 @@ private fun SettingsHome(vm: MainViewModel, onOpen: (String) -> Unit) {
     val c = LocalPetaColors.current
     val settings by vm.aiSettings.collectAsState()
     LazyColumn(
-        Modifier.fillMaxSize().background(c.bg).statusBarsPadding(),
+        Modifier.fillMaxSize().background(c.bg),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -116,7 +122,7 @@ private fun SettingsHome(vm: MainViewModel, onOpen: (String) -> Unit) {
         item { SettingRow("General", "Theme, behavior, workspace, privacy") { onOpen("general") } }
         item {
             Spacer(Modifier.height(12.dp))
-            Text("Peta 1.0.0", color = c.subtext, fontSize = 11.sp)
+            Text("TSRK 1.1.0", color = c.subtext, fontSize = 11.sp)
         }
     }
 }
@@ -167,7 +173,7 @@ private fun ProviderSettings(vm: MainViewModel, onBack: () -> Unit) {
     )
 
     LazyColumn(
-        Modifier.fillMaxSize().background(c.bg).statusBarsPadding(),
+        Modifier.fillMaxSize().background(c.bg),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -258,7 +264,7 @@ private fun ProviderSettings(vm: MainViewModel, onBack: () -> Unit) {
                 Slider(value = maxSteps.toFloat(), onValueChange = { maxSteps = it.toInt() }, valueRange = 1f..40f, steps = 38)
                 Spacer(Modifier.height(8.dp))
                 FieldLabel("Custom instructions")
-                DialogField(customPrompt, { customPrompt = it }, "How Peta should think and respond", singleLine = false)
+                DialogField(customPrompt, { customPrompt = it }, "How TSRK should think and respond", singleLine = false)
                 Spacer(Modifier.height(8.dp))
                 TextButton(onClick = { vm.saveAiSettings(draft()) }) { Text("Save behavior", color = c.accent) }
             }
@@ -355,7 +361,7 @@ private fun LocalModelsPane(vm: MainViewModel, onBack: () -> Unit) {
     LaunchedEffect(Unit) { LocalLlama.restoreOptions(context); LocalLlama.refresh(context) }
 
     LazyColumn(
-        Modifier.fillMaxSize().background(c.bg).statusBarsPadding(),
+        Modifier.fillMaxSize().background(c.bg),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -428,54 +434,258 @@ private fun LocalModelsPane(vm: MainViewModel, onBack: () -> Unit) {
 }
 
 @Composable
-private fun ConnectorsPane(onBack: () -> Unit) {
+private fun ConnectorsPane(vm: MainViewModel, onBack: () -> Unit) {
     val c = LocalPetaColors.current
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
+    var search by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf("All") }
+    var detail by remember { mutableStateOf<com.peta.workspace.connectors.Connector?>(null) }
+    var connectedTick by remember { mutableStateOf(0) }
     val connectors = remember { ConnectorRegistry.all() }
+    val connected = remember(connectedTick) { ConnectorStore.connectedIds(context) }
+    val customMcp = remember(connectedTick) { ConnectorStore.customMcp(context) }
+
+    if (detail != null) {
+        ConnectorDetail(
+            vm = vm,
+            conn = detail!!,
+            onBack = { detail = null },
+            onChanged = { connectedTick++ }
+        )
+        return
+    }
+
+    val filtered = connectors.filter {
+        (category == "All" || it.category == category) &&
+            (search.isBlank() || it.name.contains(search, true) || it.description.contains(search, true))
+    }
+
     LazyColumn(
-        Modifier.fillMaxSize().background(c.bg).statusBarsPadding(),
+        Modifier.fillMaxSize().background(c.bg),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item {
             TextButton(onClick = onBack) { Text("‹ Settings", color = c.accent) }
-            Text("Connectors & MCP", color = c.text, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-            Text("Add tools and data sources for your AI", color = c.subtext, fontSize = 12.sp)
+            Text("Browse connectors", color = c.text, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            Text("Connect apps — TSRK can then use them", color = c.subtext, fontSize = 12.sp)
         }
-        item { SectionTitle("MCP") }
         item {
-            CardBlock {
-                Text("MCP server URL", color = c.text, fontSize = 13.sp)
-                var url by remember { mutableStateOf(com.peta.workspace.mcp.McpStore.serverUrl(context)) }
-                Spacer(Modifier.height(6.dp))
-                DialogField(url, { url = it; com.peta.workspace.mcp.McpStore.setServerUrl(context, it) }, "http://127.0.0.1:PORT/mcp or https://…")
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "The agent can discover MCP tools from this server. Use localhost only for apps on this device.",
-                    color = c.subtext, fontSize = 11.sp
+            Row(
+                Modifier.fillMaxWidth().background(c.surface, RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Filled.Search, null, tint = c.subtext, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(10.dp))
+                BasicTextField(
+                    value = search, onValueChange = { search = it }, singleLine = true,
+                    textStyle = TextStyle(color = c.text, fontSize = 14.sp),
+                    cursorBrush = SolidColor(c.accent),
+                    modifier = Modifier.fillMaxWidth(),
+                    decorationBox = { inner ->
+                        if (search.isEmpty()) Text("Search connectors", color = c.subtext, fontSize = 14.sp)
+                        inner()
+                    }
                 )
             }
         }
-        item { SectionTitle("Connectors") }
-        items(connectors, key = { it.id }) { conn ->
-            CardBlock {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(conn.name, color = c.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                        Text(conn.description, color = c.subtext, fontSize = 11.sp)
-                    }
-                    Text(conn.category, color = c.accent, fontSize = 10.sp)
+        item {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                ConnectorRegistry.categories.forEach { cat ->
+                    SmallChip(cat, cat == category) { category = cat }
                 }
-                Spacer(Modifier.height(6.dp))
-                Row {
-                    TextButton(onClick = {
-                        runCatching {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(conn.setupUrl)))
+            }
+        }
+        if (connected.isNotEmpty() || customMcp.isNotEmpty()) {
+            item { SectionTitle("Connected") }
+            items(connected, key = { "conn_$it" }) { id ->
+                val conn = ConnectorRegistry.byId(id) ?: return@items
+                ConnectorRow(conn, connected = true, onClick = { detail = conn }) {
+                    ConnectorStore.setToken(context, id, "")
+                    connectedTick++
+                }
+            }
+            items(customMcp, key = { "mcp_${it.name}" }) { m ->
+                Surface(
+                    color = c.surface, shape = RoundedCornerShape(14.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, c.border),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(m.name, color = c.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Text(m.url, color = c.subtext, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                    }) { Text("Open", color = c.accent, fontSize = 12.sp) }
-                    TextButton(onClick = { clipboard.setText(AnnotatedString(conn.setupUrl)) }) {
-                        Text("Copy link", color = c.subtext, fontSize = 12.sp)
+                        Icon(Icons.Filled.CheckCircle, null, tint = c.green, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        TextButton(onClick = {
+                            ConnectorStore.removeCustomMcp(context, m.name)
+                            connectedTick++
+                        }) { Text("Remove", color = c.red, fontSize = 12.sp) }
+                    }
+                }
+            }
+        }
+        item { SectionTitle("All connectors") }
+        items(filtered, key = { it.id }) { conn ->
+            ConnectorRow(conn, connected = conn.id in connected, onClick = { detail = conn }, onDisconnect = null)
+        }
+    }
+}
+
+@Composable
+private fun ConnectorRow(
+    conn: com.peta.workspace.connectors.Connector,
+    connected: Boolean,
+    onClick: () -> Unit,
+    onDisconnect: (() -> Unit)?
+) {
+    val c = LocalPetaColors.current
+    Surface(
+        color = c.surface, shape = RoundedCornerShape(14.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, c.border),
+        modifier = Modifier.fillMaxWidth().clickable { onClick() }
+    ) {
+        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(40.dp).background(androidx.compose.ui.graphics.Color(conn.color), RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(conn.initials, color = androidx.compose.ui.graphics.Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(conn.name, color = c.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    if (connected) {
+                        Spacer(Modifier.width(6.dp))
+                        Icon(Icons.Filled.CheckCircle, null, tint = c.green, modifier = Modifier.size(14.dp))
+                    }
+                }
+                Text(conn.description, color = c.subtext, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            if (onDisconnect != null) {
+                TextButton(onClick = onDisconnect) { Text("Disconnect", color = c.red, fontSize = 11.sp) }
+            } else {
+                Icon(Icons.Filled.KeyboardArrowRight, null, tint = c.subtext, modifier = Modifier.size(20.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConnectorDetail(
+    vm: MainViewModel,
+    conn: com.peta.workspace.connectors.Connector,
+    onBack: () -> Unit,
+    onChanged: () -> Unit
+) {
+    val c = LocalPetaColors.current
+    val context = LocalContext.current
+    var key by remember { mutableStateOf(ConnectorStore.token(context, conn.id)) }
+    var mcpName by remember { mutableStateOf("") }
+    var mcpUrl by remember { mutableStateOf("") }
+    var mcpToken by remember { mutableStateOf("") }
+    val isConnected = ConnectorStore.isConnected(context, conn.id)
+
+    LazyColumn(
+        Modifier.fillMaxSize().background(c.bg),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "Back", tint = c.text) }
+                Text("Connector", color = c.text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(52.dp).background(androidx.compose.ui.graphics.Color(conn.color), RoundedCornerShape(14.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(conn.initials, color = androidx.compose.ui.graphics.Color.White, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                }
+                Spacer(Modifier.width(14.dp))
+                Column {
+                    Text(conn.name, color = c.text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    Text(conn.description, color = c.subtext, fontSize = 12.sp)
+                    if (isConnected) {
+                        Spacer(Modifier.height(4.dp))
+                        Text("Connected", color = c.green, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+        when (conn.kind) {
+            ConnectorKind.API_KEY -> {
+                item {
+                    CardBlock {
+                        FieldLabel(conn.keyHint)
+                        DialogField(key, { key = it }, conn.keyHint)
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "Get your key from the ${conn.name} website, then paste it here. It stays only on this device.",
+                            color = c.subtext, fontSize = 11.sp
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row {
+                            TextButton(onClick = {
+                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(conn.setupUrl))) }
+                            }) { Text("Get API key", color = c.accent, fontSize = 12.sp) }
+                            Spacer(Modifier.weight(1f))
+                            if (isConnected) {
+                                TextButton(onClick = { ConnectorStore.setToken(context, conn.id, ""); key = ""; onChanged() }) {
+                                    Text("Disconnect", color = c.red, fontSize = 12.sp)
+                                }
+                            }
+                            TextButton(
+                                onClick = { ConnectorStore.setToken(context, conn.id, key); onChanged(); onBack() },
+                                enabled = key.isNotBlank()
+                            ) { Text("Connect", color = c.accent, fontWeight = FontWeight.Bold, fontSize = 13.sp) }
+                        }
+                    }
+                }
+            }
+            ConnectorKind.WEB_LOGIN -> {
+                item {
+                    CardBlock {
+                        Text(
+                            "This opens ${conn.name} in a Web AI tab. Sign in there once — after that TSRK can read and use it for you.",
+                            color = c.subtext, fontSize = 12.sp
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        TextButton(onClick = { vm.openUrlInWebTab(conn.webUrl, conn.name) }) {
+                            Text("Open sign-in tab", color = c.accent, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        }
+                    }
+                }
+            }
+            ConnectorKind.MCP -> {
+                item {
+                    CardBlock {
+                        FieldLabel("Name")
+                        DialogField(mcpName, { mcpName = it }, "Shown in the connectors list")
+                        Spacer(Modifier.height(10.dp))
+                        FieldLabel("MCP server URL")
+                        DialogField(mcpUrl, { mcpUrl = it }, "https://mcp.example.com/mcp")
+                        Spacer(Modifier.height(10.dp))
+                        FieldLabel("Token (optional)")
+                        DialogField(mcpToken, { mcpToken = it }, "Bearer token")
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "Only use connectors from developers you trust.",
+                            color = c.subtext, fontSize = 11.sp
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        TextButton(
+                            onClick = {
+                                ConnectorStore.addCustomMcp(context, mcpName, mcpUrl, mcpToken)
+                                onChanged(); onBack()
+                            },
+                            enabled = mcpName.isNotBlank() && mcpUrl.isNotBlank()
+                        ) { Text("Add connector", color = c.accent, fontWeight = FontWeight.Bold, fontSize = 13.sp) }
                     }
                 }
             }
@@ -492,11 +702,17 @@ private fun GeneralSettings(vm: MainViewModel, onBack: () -> Unit) {
     var haptics by remember { mutableStateOf(SettingsStore.haptics(context)) }
     var autoApprove by remember { mutableStateOf(SettingsStore.agentAutoApprove(context)) }
     var bgAutomation by remember { mutableStateOf(SettingsStore.bgAutomation(context)) }
-    var workspace by remember { mutableStateOf(com.peta.workspace.core.PetaPaths.defaultWorkspace(context).absolutePath) }
+    var workspaceLabel by remember { mutableStateOf(vm.workspaceFolderLabel()) }
+    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            vm.setWorkspaceFolder(uri)
+            workspaceLabel = vm.workspaceFolderLabel()
+        }
+    }
     var customInstructions by remember { mutableStateOf(SettingsStore.customInstructions(context)) }
 
     LazyColumn(
-        Modifier.fillMaxSize().background(c.bg).statusBarsPadding(),
+        Modifier.fillMaxSize().background(c.bg),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -515,10 +731,20 @@ private fun GeneralSettings(vm: MainViewModel, onBack: () -> Unit) {
         item { SectionTitle("Workspace") }
         item {
             CardBlock {
-                FieldLabel("Folder")
-                DialogField(workspace, { workspace = it; com.peta.workspace.core.PetaPaths.setWorkspace(context, it) }, "/storage/emulated/0/Documents/PetaWorkspace")
+                FieldLabel("AI folder")
+                Text(workspaceLabel, color = c.text, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(6.dp))
-                Text("Peta and its agent can read/write this folder.", color = c.subtext, fontSize = 11.sp)
+                Text("TSRK and its agent can read/write this folder.", color = c.subtext, fontSize = 11.sp)
+                Spacer(Modifier.height(6.dp))
+                Row {
+                    TextButton(onClick = { folderPicker.launch(null) }) {
+                        Text("Choose folder", color = c.accent, fontSize = 12.sp)
+                    }
+                    TextButton(onClick = {
+                        vm.clearWorkspaceFolder()
+                        workspaceLabel = vm.workspaceFolderLabel()
+                    }) { Text("Use default", color = c.subtext, fontSize = 12.sp) }
+                }
                 TextButton(onClick = {
                     runCatching {
                         context.startActivity(
@@ -532,7 +758,7 @@ private fun GeneralSettings(vm: MainViewModel, onBack: () -> Unit) {
         item {
             CardBlock {
                 FieldLabel("Custom instructions")
-                DialogField(customInstructions, { customInstructions = it; SettingsStore.setCustomInstructions(context, it) }, "Tell Peta about you and how to respond", singleLine = false)
+                DialogField(customInstructions, { customInstructions = it; SettingsStore.setCustomInstructions(context, it) }, "Tell TSRK about you and how to respond", singleLine = false)
             }
         }
     }

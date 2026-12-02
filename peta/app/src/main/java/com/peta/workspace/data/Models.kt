@@ -94,6 +94,7 @@ data class Chat(
     val projectId: String? = null,
     val modelId: String = "",
     val webPresetId: String? = null,
+    val webTabId: String? = null,
     val mode: ChatMode = ChatMode.API,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
@@ -102,6 +103,7 @@ data class Chat(
     fun toJson() = JSONObject().apply {
         put("id", id); put("title", title); put("projectId", projectId ?: JSONObject.NULL)
         put("modelId", modelId); put("webPresetId", webPresetId ?: JSONObject.NULL)
+        put("webTabId", webTabId ?: JSONObject.NULL)
         put("mode", mode.name); put("createdAt", createdAt); put("updatedAt", updatedAt)
         put("messages", JSONArray(messages.map { it.toJson() }))
     }
@@ -114,6 +116,7 @@ data class Chat(
                 projectId = if (o.has("projectId") && !o.isNull("projectId")) o.optString("projectId") else null,
                 modelId = o.optString("modelId"),
                 webPresetId = if (o.has("webPresetId") && !o.isNull("webPresetId")) o.optString("webPresetId") else null,
+                webTabId = if (o.has("webTabId") && !o.isNull("webTabId")) o.optString("webTabId") else null,
                 mode = runCatching { ChatMode.valueOf(o.optString("mode", "API")) }.getOrDefault(ChatMode.API),
                 createdAt = o.optLong("createdAt"), updatedAt = o.optLong("updatedAt"),
                 messages = if (arr == null) emptyList() else List(arr.length()) { Message.fromJson(arr.getJSONObject(it)) }

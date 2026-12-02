@@ -418,7 +418,7 @@ object AiApiClient {
         }
         if ("openrouter.ai" in settings.baseUrl) {
             rb.header("HTTP-Referer", "https://github.com/LiteLDev/LeviLauncher-Android")
-            rb.header("X-Title", "Peta")
+            rb.header("X-Title", "TSRK")
         }
 
         executeChatRequest(rb.build(), job) { resp ->

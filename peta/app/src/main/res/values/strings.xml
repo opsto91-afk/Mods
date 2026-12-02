@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Peta</string>
-    <string name="bg_channel_name">Peta background work</string>
+    <string name="app_name">TSRK</string>
+    <string name="bg_channel_name">TSRK background work</string>
     <string name="bg_channel_desc">Runs AI tasks and timers in the background</string>
 </resources>
