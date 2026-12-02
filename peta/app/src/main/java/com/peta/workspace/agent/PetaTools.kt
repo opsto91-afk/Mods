@@ -141,7 +141,7 @@ object PetaTools {
         http.newCall(req).execute().use { r ->
             val body = r.body?.string().orEmpty()
             if (!r.isSuccessful) return "ERROR: search HTTP ${r.code}"
-            val results = Regex("<a rel=\"nofollow\" class=\"result__a\" href=\"([^\"]+)\"[^>]*>([\s\S]*?)</a>")
+            val results = Regex("""<a rel="nofollow" class="result__a" href="([^"]+)"[^>]*>([\s\S]*?)</a>""")
                 .findAll(body).take(8).map { m ->
                     val url = m.groupValues[1]
                         .replace("&amp;", "&")

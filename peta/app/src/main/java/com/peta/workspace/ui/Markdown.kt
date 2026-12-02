@@ -150,12 +150,12 @@ fun MarkdownText(
                                 color = color, fontSize = (fontSize + 5).sp, fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(top = 10.dp, bottom = 2.dp)
                             )
-                            t.matches(Regex("^\s*[-*•] .*")) -> Text(
+                            t.matches(Regex("""^\s*[-*•] .*""")) -> Text(
                                 inline("• " + t.trimStart().drop(2), color, colors.accent, colors.codeBg),
                                 color = color, fontSize = fontSize.sp, lineHeight = (fontSize + 7).sp,
                                 modifier = Modifier.padding(start = 4.dp, top = 1.dp, bottom = 1.dp)
                             )
-                            t.matches(Regex("^\s*\d+\. .*")) -> Text(
+                            t.matches(Regex("""^\s*\d+\. .*""")) -> Text(
                                 inline(t.trimStart(), color, colors.accent, colors.codeBg),
                                 color = color, fontSize = fontSize.sp, lineHeight = (fontSize + 7).sp,
                                 modifier = Modifier.padding(start = 4.dp, top = 1.dp, bottom = 1.dp)

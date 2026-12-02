@@ -234,10 +234,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _liveText.value = ""
             _liveTools.value = emptyList()
             val settings = AiSettingsStore.load(c)
-            val result = AgentEngine.run(c, _current.value ?: base, text, fileContext, settings) { t, tools, _ ->
-                _liveText.value = t
-                _liveTools.value = tools
-            }
+            val result = AgentEngine.run(c, _current.value ?: base, text, fileContext, settings, object : AgentEngine.Listener {
+                override fun onUpdate(text: String, tools: List<ToolActivity>, step: Int) {
+                    _liveText.value = text
+                    _liveTools.value = tools
+                }
+            })
             val assistant = Message(
                 role = Role.ASSISTANT, text = result.text, toolCalls = result.tools,
                 modelTag = "${settings.preset.name} · ${settings.model}"
