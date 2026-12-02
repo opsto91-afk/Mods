@@ -17,6 +17,7 @@ import kotlinx.coroutines.ensureActive
 object AgentEngine {
     interface Listener {
         fun onUpdate(text: String, tools: List<ToolActivity>, step: Int)
+        suspend fun approve(call: ToolCallSpec): Boolean = false
     }
 
     data class Result(
@@ -89,7 +90,10 @@ object AgentEngine {
                     val idx = recorded.lastIndex
                     listener?.onUpdate(accumulated, recorded.toList(), step)
                     val start = System.currentTimeMillis()
-                    val out = PetaTools.execute(context, tc, chat.id)
+                    val needsApproval = tc.name in setOf("fs_write", "fs_append", "fs_mkdir", "fs_delete", "run_command", "http_download", "web_ai_ask", "web_ai_read") || tc.name.startsWith("mcp_")
+                    val out = if (needsApproval && listener?.approve(tc) != true) {
+                        "ERROR: Action not approved. Ask the user to open the app and approve it."
+                    } else PetaTools.execute(context, tc, chat.id)
                     if (out.startsWith("OPEN_URL:")) openUrl = out.removePrefix("OPEN_URL:")
                     val isError = out.startsWith("ERROR")
                     recorded[idx] = running.copy(

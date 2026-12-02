@@ -32,6 +32,8 @@ import com.peta.workspace.web.WebAiCatalog
 import com.peta.workspace.web.WebAiPreset
 import com.peta.workspace.web.WebTab
 import com.peta.workspace.web.WebTabStore
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -44,6 +46,8 @@ import java.util.UUID
 enum class MainTab(val label: String) {
     CHAT("Chat"), WEB("Web AI"), PROJECTS("Projects"), TOOLS("Tools"), SAVED("Saved"), INBOX("Inbox"), SETTINGS("Settings")
 }
+
+data class ToolApproval(val summary: String, val details: String)
 
 data class PendingAttachment(val name: String, val mimeType: String, val path: String, val size: Long)
 
@@ -124,6 +128,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _saved = MutableStateFlow<List<SavedEntry>>(emptyList())
     val saved: StateFlow<List<SavedEntry>> = _saved.asStateFlow()
+
+    private val _approval = MutableStateFlow<ToolApproval?>(null)
+    val approval: StateFlow<ToolApproval?> = _approval.asStateFlow()
+    private var approvalResult: CompletableDeferred<Boolean>? = null
+
+    fun answerApproval(approved: Boolean) { approvalResult?.complete(approved) }
 
     private var agentJob: Job? = null
     private var saveJob: Job? = null
@@ -242,7 +252,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _attachments.value = emptyList()
         val fileContext = atts.joinToString("\n") { a ->
             val isText = a.mimeType.startsWith("text") || a.name.matches(Regex(".*\\.(txt|md|json|kt|java|py|cpp|c|h|js|ts|xml|yaml|yml|sh|gradle)$", RegexOption.IGNORE_CASE))
-            val preview = if (isText) runCatching { File(a.path).inputStream().bufferedReader().use { it.readText().take(6000) } }.getOrNull() else null
+            val preview = if (isText) runCatching { File(a.path).inputStream().bufferedReader().use { reader -> CharArray(6000).let { buffer -> val n = reader.read(buffer); if (n < 0) "" else String(buffer, 0, n) } } }.getOrNull() else null
             if (preview != null && a.mimeType.startsWith("text") || preview != null && a.name.matches(Regex(".*\\.(txt|md|json|kt|java|py|cpp|c|h|js|ts|xml|yaml|yml|sh|gradle)$", RegexOption.IGNORE_CASE))) {
                 "Attached file ${a.name}:\n$preview"
             } else "Attachment ${a.name} (${a.mimeType}, ${a.size} bytes): binary content is not sent to the model. Tell the user you cannot see or hear it."
@@ -257,6 +267,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 override fun onUpdate(text: String, tools: List<ToolActivity>, step: Int) {
                     _liveText.value = text
                     _liveTools.value = tools
+                }
+                override suspend fun approve(call: com.peta.workspace.ai.ToolCallSpec): Boolean {
+                    val response = CompletableDeferred<Boolean>()
+                    approvalResult = response
+                    _approval.value = ToolApproval(com.peta.workspace.agent.PetaTools.summarize(call.name, call.args), call.args.toString(2).take(3000))
+                    return try { withTimeoutOrNull(120_000) { response.await() } ?: false }
+                    finally { _approval.value = null; approvalResult = null }
                 }
             })
             val assistant = Message(

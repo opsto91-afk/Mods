@@ -37,6 +37,8 @@ import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.DrawerValue
@@ -76,10 +78,21 @@ fun PetaRoot(vm: MainViewModel) {
     val toast by vm.toast.collectAsState()
     val chats by vm.chats.collectAsState()
     val inbox by vm.inbox.collectAsState()
+    val approval by vm.approval.collectAsState()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     var search by remember { mutableStateOf("") }
+    var deleteChatId by remember { mutableStateOf<String?>(null) }
+    deleteChatId?.let { id ->
+        AlertDialog(
+            onDismissRequest = { deleteChatId = null },
+            title = { Text("Delete chat?") },
+            text = { Text("Saved messages will remain in Saved.") },
+            confirmButton = { TextButton(onClick = { vm.deleteChat(id); deleteChatId = null }) { Text("Delete", color = c.red) } },
+            dismissButton = { TextButton(onClick = { deleteChatId = null }) { Text("Cancel") } }
+        )
+    }
     val unread = inbox.count { !it.read }
 
     LaunchedEffect(toast) {
@@ -93,6 +106,15 @@ fun PetaRoot(vm: MainViewModel) {
         scope.launch { drawerState.close() }
     }
 
+    approval?.let { request ->
+        AlertDialog(
+            onDismissRequest = { vm.answerApproval(false) },
+            title = { Text("Allow action?") },
+            text = { Column { Text(request.summary); Spacer(Modifier.height(8.dp)); Text(request.details, maxLines = 12, overflow = TextOverflow.Ellipsis, fontSize = 12.sp) } },
+            confirmButton = { TextButton(onClick = { vm.answerApproval(true) }) { Text("Allow") } },
+            dismissButton = { TextButton(onClick = { vm.answerApproval(false) }) { Text("Deny") } }
+        )
+    }
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
@@ -114,7 +136,7 @@ fun PetaRoot(vm: MainViewModel) {
                         vm.openChat(it)
                         scope.launch { drawerState.close() }
                     },
-                    onDeleteChat = { vm.deleteChat(it) },
+                    onDeleteChat = { deleteChatId = it },
                     onGo = { go(it) }
                 )
             }

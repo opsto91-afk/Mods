@@ -100,6 +100,16 @@ private fun FilesPane(vm: MainViewModel) {
     val folder by vm.currentFolder.collectAsState()
     val opened by vm.openedFile.collectAsState()
     var showNewFolder by remember { mutableStateOf(false) }
+    var deletePath by remember { mutableStateOf<String?>(null) }
+    deletePath?.let { path ->
+        AlertDialog(
+            onDismissRequest = { deletePath = null },
+            title = { Text("Delete file or folder?") },
+            text = { Text(path) },
+            confirmButton = { TextButton(onClick = { vm.deleteFile(path); deletePath = null }) { Text("Delete", color = c.red) } },
+            dismissButton = { TextButton(onClick = { deletePath = null }) { Text("Cancel") } }
+        )
+    }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.importFile(uri)
     }
@@ -208,7 +218,7 @@ private fun FilesPane(vm: MainViewModel) {
                             Text(e.name, color = c.text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text("${e.formattedSize()} · ${e.formattedTime()}", color = c.subtext, fontSize = 10.sp)
                         }
-                        IconButton(onClick = { vm.deleteFile(e.relativePath) }, modifier = Modifier.size(28.dp)) {
+                        IconButton(onClick = { deletePath = e.relativePath }, modifier = Modifier.size(28.dp)) {
                             Icon(Icons.Filled.Delete, "Delete", tint = c.subtext, modifier = Modifier.size(15.dp))
                         }
                     }

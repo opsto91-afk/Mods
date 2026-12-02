@@ -34,7 +34,7 @@ object PetaTools {
         .build()
 
     fun schemas(c: Context): List<ToolSchema> = listOf(
-        ToolSchema("web_ai_ask", "Ask a question to an open, logged-in Web AI tab (Claude, ChatGPT, Grok, Gemini...) and get its answer. Uses the Web AI tab assigned to this chat, or the first open tab.", obj(mapOf(
+        ToolSchema("web_ai_ask", "Ask a question to an open, logged-in Web AI tab (Claude, ChatGPT, Grok, Gemini...) and get its answer. Uses only the Web AI tab assigned to this chat.", obj(mapOf(
             "prompt" to str("Question to ask the Web AI")
         ), required = listOf("prompt"))),
         ToolSchema("web_ai_read", "Read the current page text of an open Web AI tab (or a connected web service like Gmail/Drive opened as a tab).", obj(emptyMap())),
@@ -222,7 +222,8 @@ object PetaTools {
         if (chatId != null) {
             val chat = ChatStore.get(c, chatId)
             val assigned = chat?.webTabId
-            if (assigned != null && WebAiBridge.isOpen(assigned)) return assigned
+            val tab = WebTabStore.list(c).firstOrNull { it.id == assigned }
+            if (assigned != null && tab != null && (tab.chatId == null || tab.chatId == chatId) && WebAiBridge.isOpen(assigned)) return assigned
         }
         return null
     }

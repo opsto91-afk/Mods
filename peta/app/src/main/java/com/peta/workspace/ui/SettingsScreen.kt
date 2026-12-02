@@ -613,7 +613,7 @@ private fun ConnectorDetail(
                     Text(conn.description, color = c.subtext, fontSize = 12.sp)
                     if (isConnected) {
                         Spacer(Modifier.height(4.dp))
-                        Text("Connected", color = c.green, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Key saved", color = c.green, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -645,7 +645,7 @@ private fun ConnectorDetail(
                             TextButton(
                                 onClick = { ConnectorStore.setToken(context, conn.id, key); onChanged(); onBack() },
                                 enabled = key.isNotBlank()
-                            ) { Text("Connect", color = c.accent, fontWeight = FontWeight.Bold, fontSize = 13.sp) }
+                            ) { Text("Save key", color = c.accent, fontWeight = FontWeight.Bold, fontSize = 13.sp) }
                         }
                     }
                 }
