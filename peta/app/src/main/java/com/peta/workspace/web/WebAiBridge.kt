@@ -22,6 +22,7 @@ import kotlin.coroutines.resume
 object WebAiBridge {
     private val views = ConcurrentHashMap<String, WebView>()
     private val locks = ConcurrentHashMap<String, Mutex>()
+    private val lastSend = ConcurrentHashMap<String, Pair<String, Long>>()
     private data class PendingUpload(val uri: Uri, val expectedHost: String, val delivered: CompletableDeferred<Boolean>)
     private val pendingUploads = ConcurrentHashMap<String, PendingUpload>()
 
@@ -58,12 +59,12 @@ object WebAiBridge {
           var url = location.href.toLowerCase();
           var login = !!document.querySelector('input[type=password]') || /\/(sign[_-]?in|login)([/?#]|${'$'})/.test(url);
           var blocked = /captcha|verify you are human|rate limit|usage limit|message limit|too many requests/i.test(body);
-          var selector = '.ds-message .ds-markdown, [data-message-author-role="assistant"], [data-message-role="assistant"], [data-role="assistant"], [data-testid="assistant-message"], model-response, .model-response-text, [class*="assistant-message"]';
+          var selector = '.ds-message .ds-markdown, [data-message-author-role="assistant"], [data-message-role="assistant"], [data-role="assistant"], [data-testid="assistant-message"], model-response, .model-response-text, [class*="assistant-message"], .font-claude-response';
           var nodes = Array.from(document.querySelectorAll(selector)).filter(function(e){
-            return !e.closest('.ds-think-content') && !e.querySelector(selector);
+            return !e.closest('.ds-think-content, [data-testid="user-message"], [data-role="user"]') && !e.querySelector(selector);
           });
           var answers = nodes.map(function(e){return (e.innerText || '').trim();}).filter(Boolean);
-          var stop = !!document.querySelector('button[aria-label*="stop" i], button[data-testid*="stop" i], [role="button"][aria-label*="stop" i]');
+          var stop = !!document.querySelector('button[aria-label*="stop" i], button[data-testid*="stop" i], [role="button"][aria-label*="stop" i], [data-is-streaming="true"]');
           return JSON.stringify({login:login, blocked:blocked, stop:stop, ready:!!document.querySelector('textarea:not([disabled]), [contenteditable="true"]'), answers:answers});
         })()
     """.trimIndent()
@@ -133,11 +134,21 @@ object WebAiBridge {
                     var b = document.querySelector('button[aria-label*="new chat" i], a[aria-label*="new chat" i], [data-testid="new-chat-button"]');
                     if (!b) return 'NOT_FOUND'; b.click(); return 'STARTED';
                 })()"""))
-                if (result == "STARTED") "New chat requested; check page readiness before sending." else "ERROR: New chat control not found. Open a new chat manually."
+                if (result == "STARTED") { lastSend.remove(tabId); "New chat requested; check page readiness before sending." } else "ERROR: New chat control not found. Open a new chat manually."
             } catch (e: kotlinx.coroutines.TimeoutCancellationException) { "ERROR: Worker not responding." }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) { "ERROR: New chat failed." }
         }
+    }
+
+    suspend fun scanPage(tabId: String, expectedHost: String): String {
+        val view = views[tabId] ?: return "ERROR: Worker not loaded."
+        if (expectedHost.isBlank()) return "ERROR: Worker host unavailable."
+        return try {
+            val raw = decode(eval(view, guardHost(PageReaderEngine.scanJs, expectedHost)))
+            if (raw == "ORIGIN_CHANGED") "ERROR: Worker navigated away from its approved HTTPS host." else org.json.JSONObject(raw).toString()
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { "ERROR: Page scan failed." }
     }
 
     suspend fun readPage(tabId: String): String {
@@ -186,6 +197,10 @@ object WebAiBridge {
         return lock.withLock {
             val view = views[tabId] ?: return@withLock "ERROR: Web AI tab is not loaded. Open it first."
             try {
+                val digest = java.security.MessageDigest.getInstance("SHA-256").digest(prompt.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+                val previous = lastSend[tabId]
+                if (previous != null && previous.first == digest && android.os.SystemClock.elapsedRealtime() - previous.second < 10_000)
+                    return@withLock "ERROR: Duplicate request suppressed; check the worker tab before retrying."
                 val before = snapshot(eval(view, snapshotJs))
                 problem(before)?.let { return@withLock it }
                 when (decode(eval(view, guardHost(insertJs(prompt), expectedHost)))) {
@@ -194,6 +209,8 @@ object WebAiBridge {
                     "NO_INPUT" -> return@withLock "ERROR: Message box not found. Open the tab and check it."
                 }
                 delay(400) // Allow reactive frontends to enable the send control.
+                // Record before clicking: cancellation after a JS click cannot unsend it.
+                lastSend[tabId] = digest to android.os.SystemClock.elapsedRealtime()
                 when (decode(eval(view, guardHost(sendJs, expectedHost)))) {
                     "ORIGIN_CHANGED" -> return@withLock "ERROR: Worker navigated away before sending."
                     "NO_INPUT" -> return@withLock "ERROR: Message box disappeared before sending."

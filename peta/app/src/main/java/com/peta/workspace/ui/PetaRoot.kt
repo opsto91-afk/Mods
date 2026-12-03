@@ -10,6 +10,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -65,6 +66,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -84,6 +87,7 @@ fun PetaRoot(vm: MainViewModel) {
     val busy by vm.busy.collectAsState()
     val navHistory by vm.navHistory.collectAsState()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val edgeThreshold = with(LocalDensity.current) { 60.dp.toPx() }
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     var search by remember { mutableStateOf("") }
@@ -126,6 +130,7 @@ fun PetaRoot(vm: MainViewModel) {
     }
     ModalNavigationDrawer(
         drawerState = drawerState,
+        gesturesEnabled = drawerState.isOpen,
         drawerContent = {
             ModalDrawerSheet(
                 drawerContainerColor = c.bg,
@@ -180,6 +185,18 @@ fun PetaRoot(vm: MainViewModel) {
                             }
                         }
                     }
+                }
+                // Only the narrow left edge opens the drawer; ordinary swipes remain with the page.
+                if (!drawerState.isOpen) {
+                    Box(Modifier.align(Alignment.CenterStart).width(20.dp).fillMaxHeight()
+                        .pointerInput(edgeThreshold) {
+                            var distance = 0f
+                            detectHorizontalDragGestures(
+                                onDragStart = { distance = 0f },
+                                onHorizontalDrag = { change, delta -> distance += delta; change.consume() },
+                                onDragEnd = { if (distance > edgeThreshold) scope.launch { drawerState.open() } }
+                            )
+                        })
                 }
                 if (busy && tab != MainTab.CHAT) {
                     androidx.compose.material3.FilledTonalButton(onClick = { vm.stop() }, modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp)) {

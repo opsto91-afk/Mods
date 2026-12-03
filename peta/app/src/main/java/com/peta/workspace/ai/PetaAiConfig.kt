@@ -90,9 +90,14 @@ object AiSettingsStore {
     fun load(context: Context): ActiveAiSettings {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val pid = p.getString("active_provider", "openrouter") ?: "openrouter"
+        return loadForProvider(context, pid)
+    }
+
+    fun loadForProvider(context: Context, pid: String): ActiveAiSettings {
+        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val preset = BUILTIN_PROVIDERS.firstOrNull { it.id == pid } ?: BUILTIN_PROVIDERS[1]
         val baseUrl = p.getString("url_$pid", preset.baseUrl)?.ifBlank { preset.baseUrl } ?: preset.baseUrl
-        val key = p.getString("key_$pid", "") ?: ""
+        val key = SecureApiKeys.migrate(context, pid)
         val model = p.getString("model_$pid", preset.defaultModel)?.ifBlank { preset.defaultModel } ?: preset.defaultModel
         val tcMode = runCatching { ToolCallMode.valueOf(p.getString("tool_mode_$pid", "NATIVE_AUTO") ?: "NATIVE_AUTO") }
             .getOrDefault(ToolCallMode.NATIVE_AUTO)
@@ -111,10 +116,11 @@ object AiSettingsStore {
 
     fun save(context: Context, s: ActiveAiSettings) {
         val pid = s.providerId
+        SecureApiKeys.put(context, pid, s.apiKey.trim())
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString("active_provider", pid)
             .putString("url_$pid", s.baseUrl.trim().trimEnd('/'))
-            .putString("key_$pid", s.apiKey.trim())
+            .remove("key_$pid")
             .putString("model_$pid", s.model.trim())
             .putString("tool_mode_$pid", s.toolCallMode.name)
             .putString("effort_$pid", s.effort.name)
@@ -130,9 +136,7 @@ object AiSettingsStore {
         return load(context)
     }
 
-    fun hasKeySaved(context: Context, providerId: String): Boolean =
-        !context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString("key_$providerId", "").isNullOrBlank()
+    fun hasKeySaved(context: Context, providerId: String): Boolean = SecureApiKeys.migrate(context, providerId).isNotBlank()
 
     fun configuredProviders(context: Context): List<AiProviderPreset> = BUILTIN_PROVIDERS.filter { p ->
         p.isLocal || p.id == "custom_openai" || hasKeySaved(context, p.id)

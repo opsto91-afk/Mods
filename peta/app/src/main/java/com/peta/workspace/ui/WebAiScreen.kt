@@ -19,6 +19,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -68,6 +69,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -88,6 +90,7 @@ import com.peta.workspace.ui.theme.LocalPetaColors
 import com.peta.workspace.web.WebAiBridge
 import com.peta.workspace.web.WebAiPreset
 import com.peta.workspace.web.WebTab
+import kotlinx.coroutines.launch
 
 private class WebViewHolder(val webView: WebView, var loadedUrl: String = "")
 
@@ -237,6 +240,12 @@ private fun WebSessionView(vm: MainViewModel, tab: WebTab, holders: MutableMap<S
     var prompt by remember { mutableStateOf("") }
     var showSendBar by remember { mutableStateOf(false) }
     var askResult by remember { mutableStateOf<String?>(null) }
+    val readerScope = rememberCoroutineScope()
+    if (askResult != null) {
+        AlertDialog(onDismissRequest = { askResult = null }, title = { Text("Page reader · controls") },
+            text = { Text(askResult.orEmpty(), modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), fontSize = 11.sp) },
+            confirmButton = { TextButton(onClick = { askResult = null }) { Text("Close") } })
+    }
     var filePathCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
     val fileChooser = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         filePathCallback?.onReceiveValue(uris.toTypedArray())
@@ -366,6 +375,13 @@ private fun WebSessionView(vm: MainViewModel, tab: WebTab, holders: MutableMap<S
                     Icon(Icons.Filled.MoreVert, "More", tint = c.text, modifier = Modifier.size(18.dp))
                 }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, modifier = Modifier.background(c.surface)) {
+                    DropdownMenuItem(
+                        text = { Text("Reader view · controls", color = c.text) },
+                        onClick = { menu = false; askResult = "Scanning…"; readerScope.launch {
+                            val scanned = WebAiBridge.scanPage(tab.id, Uri.parse(tab.url).host.orEmpty())
+                            askResult = runCatching { org.json.JSONObject(scanned).toString(2) }.getOrDefault(scanned)
+                        } }
+                    )
                     DropdownMenuItem(
                         text = { Text("Send page to TSRK", color = c.text) },
                         onClick = {

@@ -103,6 +103,11 @@ object AiApiClient {
                 return@withContext ModelResponse(cleanText, parsedCalls, resp.rawGeminiParts, resp.totalTokens)
             }
         }
+        if (resp.toolCalls.isEmpty() && tools.isNotEmpty()) {
+            JsonActionParser.parse(resp.text, tools.map { it.name }.toSet())?.let { action ->
+                return@withContext ModelResponse("", listOf(action), resp.rawGeminiParts, resp.totalTokens)
+            }
+        }
         resp
     }
 
@@ -567,6 +572,7 @@ object AiApiClient {
         appendLine("## Tool Calling Format")
         appendLine("To invoke a tool, emit one or more blocks using EXACT JSON inside `<tool_call>...</tool_call>`:")
         appendLine("<tool_call>{\"name\": \"tool_name\", \"arguments\": {\"arg\": \"value\"}}</tool_call>")
+        appendLine("Alternatively, output only one JSON object: {\"tool\":\"tool_name\",\"args\":{...}} with no surrounding text.")
         appendLine("Wait for `<tool_result>` before giving your final answer. Available tools:")
         for (t in tools) {
             append("- ").append(t.name).append(": ").append(t.description)
