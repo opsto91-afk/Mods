@@ -125,6 +125,8 @@ fun ChatScreen(vm: MainViewModel, onOpenDrawer: () -> Unit) {
     var showModelMenu by remember { mutableStateOf(false) }
     var showWebMenu by remember { mutableStateOf(false) }
     var showWorkerStatus by remember { mutableStateOf(false) }
+    var confirmAllowAll by remember { mutableStateOf(false) }
+    var permission by remember { mutableStateOf(com.peta.workspace.agent.AgentSettings.load(context).permission) }
     var attachType by remember { mutableStateOf("*/*") }
     val webTabs by vm.webTabs.collectAsState()
     var renameTarget by remember { mutableStateOf<Chat?>(null) }
@@ -138,7 +140,7 @@ fun ChatScreen(vm: MainViewModel, onOpenDrawer: () -> Unit) {
         picker.launch(arrayOf(mime))
     }
 
-    val workers = webTabs.filter { it.chatId == chat?.id || it.chatId == null }
+    val workers = webTabs.filter { it.chatId == chat?.id }
     if (showWorkerStatus) {
         WorkerStatusDialog(workers = workers, onDismiss = { showWorkerStatus = false }, onOpen = { id ->
             showWorkerStatus = false
@@ -150,6 +152,13 @@ fun ChatScreen(vm: MainViewModel, onOpenDrawer: () -> Unit) {
     LaunchedEffect(messages.size, liveText, liveTools.size) {
         val count = messages.size + if (busy) 1 else 0
         if (count > 0) listState.animateScrollToItem(count - 1)
+    }
+
+    if (confirmAllowAll) {
+        AlertDialog(onDismissRequest = { confirmAllowAll = false }, title = { Text("Allow all actions?") },
+            text = { Text("Most web actions, writes and uploads will run without asking. Deletes still require confirmation; sensitive-name and folder limits remain. Review the task before enabling.") },
+            confirmButton = { TextButton(onClick = { permission = com.peta.workspace.agent.AgentPermission.ALL; vm.setAgentPermission(permission); vm.setDraft(""); confirmAllowAll = false }) { Text("Allow all") } },
+            dismissButton = { TextButton(onClick = { confirmAllowAll = false }) { Text("Cancel") } })
     }
 
     if (renameTarget != null) {
@@ -242,7 +251,7 @@ fun ChatScreen(vm: MainViewModel, onOpenDrawer: () -> Unit) {
                         onClick = { vm.setDirectWebTab(null); showWebMenu = false },
                         trailingIcon = { if (chat?.directWebTabId == null && chat?.agentMode != true) Icon(Icons.Filled.Check, null, tint = c.accent) }
                     )
-                    webTabs.filter { it.chatId == chat?.id || it.chatId == null }.forEach { t ->
+                    webTabs.filter { it.chatId == chat?.id }.forEach { t ->
                         DropdownMenuItem(
                             text = { Text("Direct: ${t.title}", color = c.text) },
                             onClick = { vm.setDirectWebTab(t.id); showWebMenu = false },
@@ -262,22 +271,10 @@ fun ChatScreen(vm: MainViewModel, onOpenDrawer: () -> Unit) {
             IconButton(onClick = { vm.newChat() }) { Icon(Icons.Filled.Add, "New chat", tint = c.text) }
         }
 
-        // Explicit mode selector: direct Web AI remains available without hiding Agent Mode.
-        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp).background(c.surface, RoundedCornerShape(14.dp)).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            ModeChoice("API chat", chat?.directWebTabId == null && chat?.agentMode != true, !busy, Modifier.weight(1f)) { vm.setDirectWebTab(null) }
-            ModeChoice("Agent", chat?.agentMode == true, !busy, Modifier.weight(1f)) { vm.setAgentMode(true) }
-            ModeChoice("Direct Web", chat?.directWebTabId != null, !busy, Modifier.weight(1f)) { showWebMenu = true }
-        }
         if (chat?.agentMode == true) {
-            Surface(color = c.surfaceHigh, shape = RoundedCornerShape(14.dp), border = androidx.compose.foundation.BorderStroke(1.dp, c.border), modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) {
-                Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                    Text("MASTER AGENT", color = c.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    Text("${workers.size} Web AI tab${if (workers.size == 1) "" else "s"} · ${settings.preset.name} / ${settings.model}", color = c.text, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Workers & status", modifier = Modifier.clickable { showWorkerStatus = true }.padding(end = 16.dp, top = 7.dp, bottom = 3.dp), color = c.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Agent settings", modifier = Modifier.clickable { vm.openAgentSettings() }.padding(vertical = 7.dp), color = c.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Agent · ${workers.size} workers", color = c.accent, fontSize = 12.sp, modifier = Modifier.clickable { showWorkerStatus = true }.padding(end = 16.dp, top = 5.dp, bottom = 5.dp))
+                Text("Controls", color = c.subtext, fontSize = 12.sp, modifier = Modifier.clickable { vm.openAgentSettings() }.padding(vertical = 5.dp))
             }
         }
 
@@ -316,11 +313,19 @@ fun ChatScreen(vm: MainViewModel, onOpenDrawer: () -> Unit) {
             }
         }
 
-        if (chat?.directWebTabId == null) {
-            Row(Modifier.fillMaxWidth().padding(start = 14.dp, bottom = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                listOf("Chat", "Search", "Deep research").forEach { mode ->
-                    Text(mode, color = if (researchMode == mode) c.accent else c.subtext, fontSize = 12.sp,
-                        modifier = Modifier.clickable { vm.setResearchMode(mode) }.padding(end = 16.dp, top = 6.dp, bottom = 6.dp))
+        if (draft.trimStart().startsWith("/") && chat?.agentMode == true && !busy) {
+            val command = draft.trim().lowercase()
+            val choices = listOf("/ask" to com.peta.workspace.agent.AgentPermission.ASK, "/smart" to com.peta.workspace.agent.AgentPermission.SMART, "/step" to com.peta.workspace.agent.AgentPermission.STEP, "/allow" to com.peta.workspace.agent.AgentPermission.ALL)
+            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp).background(c.surface, RoundedCornerShape(14.dp)).padding(8.dp)) {
+                Text("Permissions · choose a mode", color = c.subtext, fontSize = 11.sp, modifier = Modifier.padding(start = 8.dp))
+                choices.filter { command == "/" || it.first.startsWith(command) }.forEach { (shortcut, mode) ->
+                    Row(Modifier.fillMaxWidth().clickable {
+                        if (mode == com.peta.workspace.agent.AgentPermission.ALL) confirmAllowAll = true
+                        else { permission = mode; vm.setAgentPermission(mode); vm.setDraft("") }
+                    }.padding(horizontal = 8.dp, vertical = 9.dp)) {
+                        Text(shortcut, color = c.accent, fontSize = 13.sp, modifier = Modifier.width(72.dp))
+                        Text(mode.label, color = c.text, fontSize = 13.sp)
+                    }
                 }
             }
         }
@@ -334,7 +339,10 @@ fun ChatScreen(vm: MainViewModel, onOpenDrawer: () -> Unit) {
             onSend = { vm.send() },
             onStop = { vm.stop() },
             onAttach = { mime -> pickAttach(mime) },
-            sendOnEnter = SettingsStore.sendWithEnter(context)
+            sendOnEnter = SettingsStore.sendWithEnter(context),
+            researchMode = researchMode,
+            researchEnabled = chat?.directWebTabId == null,
+            onResearch = vm::setResearchMode
         )
     }
 }
@@ -603,7 +611,10 @@ private fun Composer(
     onSend: () -> Unit,
     onStop: () -> Unit,
     onAttach: (String) -> Unit,
-    sendOnEnter: Boolean
+    sendOnEnter: Boolean,
+    researchMode: String,
+    researchEnabled: Boolean,
+    onResearch: (String) -> Unit
 ) {
     val c = LocalPetaColors.current
     Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
@@ -634,6 +645,7 @@ private fun Composer(
                 }
             }
         }
+        if (researchEnabled && researchMode != "Chat") Text(researchMode, color = c.accent, fontSize = 11.sp, modifier = Modifier.padding(start = 12.dp, bottom = 4.dp))
         Surface(
             color = c.surface, shape = RoundedCornerShape(24.dp),
             border = androidx.compose.foundation.BorderStroke(1.dp, c.border),
@@ -643,12 +655,16 @@ private fun Composer(
             Row(Modifier.padding(start = 4.dp, end = 6.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.Bottom) {
                 Box {
                     IconButton(onClick = { attachMenu = true }, modifier = Modifier.size(40.dp)) {
-                        Icon(Icons.Filled.AttachFile, "Attach", tint = c.subtext, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Filled.Add, "Tools and attachments", tint = c.subtext, modifier = Modifier.size(22.dp))
                     }
                     DropdownMenu(
                         expanded = attachMenu, onDismissRequest = { attachMenu = false },
                         modifier = Modifier.background(c.surface)
                     ) {
+                        if (researchEnabled) listOf("Chat", "Search", "Deep research").forEach { mode ->
+                            DropdownMenuItem(text = { Text(if (mode == researchMode) "$mode ✓" else mode, color = c.text) },
+                                onClick = { attachMenu = false; onResearch(mode) })
+                        }
                         DropdownMenuItem(
                             text = { Text("Photos", color = c.text) },
                             leadingIcon = { Icon(Icons.Filled.Image, null, tint = c.subtext, modifier = Modifier.size(18.dp)) },

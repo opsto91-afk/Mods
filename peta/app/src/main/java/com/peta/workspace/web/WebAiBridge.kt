@@ -1,6 +1,9 @@
 package com.peta.workspace.web
 
 import android.webkit.WebView
+import android.view.MotionEvent
+import android.view.KeyEvent
+import android.os.SystemClock
 import android.net.Uri
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -22,6 +25,8 @@ import kotlin.coroutines.resume
 object WebAiBridge {
     private val views = ConcurrentHashMap<String, WebView>()
     private val locks = ConcurrentHashMap<String, Mutex>()
+    private val unverifiedClick = ConcurrentHashMap<String, Pair<String, Long>>()
+    private val lastScans = ConcurrentHashMap<String, JSONObject>()
     private val lastSend = ConcurrentHashMap<String, Pair<String, Long>>()
     private data class PendingUpload(val uri: Uri, val expectedHost: String, val delivered: CompletableDeferred<Boolean>)
     private val pendingUploads = ConcurrentHashMap<String, PendingUpload>()
@@ -72,14 +77,17 @@ object WebAiBridge {
     private fun insertJs(prompt: String): String = """
         (function(){
           if (document.querySelector('input[type=password]') || /\/(sign[_-]?in|login)([/?#]|${'$'})/i.test(location.href)) return 'LOGIN';
-          var input = document.querySelector('textarea:not([disabled])') || document.querySelector('[contenteditable="true"][role="textbox"]') || document.querySelector('[contenteditable="true"]');
+          var input = document.querySelector('[data-testid="chat-input"][contenteditable="true"]') || document.querySelector('[data-testid="chat-input"] [contenteditable="true"]') || document.querySelector('textarea:not([disabled])') || document.querySelector('[contenteditable="true"][role="textbox"]') || document.querySelector('[contenteditable="true"]');
           if (!input) return 'NO_INPUT';
+          var previous = input.isContentEditable ? (input.innerText || input.textContent || '') : input.value;
+          if (previous && previous.trim()) return 'DRAFT_PRESENT';
           input.focus();
           var text = ${JSONObject.quote(prompt)};
           if (input.isContentEditable) {
             document.execCommand('selectAll', false, null);
-            document.execCommand('insertText', false, text);
+            if (!document.execCommand('insertText', false, text)) return 'INPUT_FAILED';
             input.dispatchEvent(new Event('input', {bubbles:true}));
+            if (!(input.innerText || input.textContent || '').includes(text)) return 'INPUT_FAILED';
           } else {
             var setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
             setter.call(input, text);
@@ -92,7 +100,7 @@ object WebAiBridge {
 
     private val sendJs = """
         (function(){
-          var input = document.querySelector('textarea:not([disabled])') || document.querySelector('[contenteditable="true"][role="textbox"]') || document.querySelector('[contenteditable="true"]');
+          var input = document.querySelector('[data-testid="chat-input"][contenteditable="true"]') || document.querySelector('[data-testid="chat-input"] [contenteditable="true"]') || document.querySelector('textarea:not([disabled])') || document.querySelector('[contenteditable="true"][role="textbox"]') || document.querySelector('[contenteditable="true"]');
           if (!input) return 'NO_INPUT';
           var button = document.querySelector('button[type="submit"]:not([disabled]), button[aria-label*="send" i]:not([disabled]), button[data-testid*="send" i]:not([disabled]), [role="button"].ds-button--primary.ds-button--circle:not(.ds-button--disabled)');
           if (button) { button.click(); return 'CLICKED'; }
@@ -124,16 +132,19 @@ object WebAiBridge {
         catch (e: Exception) { "unavailable" }
     }
 
-    suspend fun newChat(tabId: String): String {
+    suspend fun newChat(tabId: String, expectedHost: String? = null): String {
         val view = views[tabId] ?: return "ERROR: Worker not loaded."
         return locks.getOrPut(tabId) { Mutex() }.withLock {
             try {
-                val state = snapshot(eval(view, snapshotJs))
+                val stateRaw = eval(view, guardHost(snapshotJs, expectedHost))
+                if (decode(stateRaw) == "ORIGIN_CHANGED") return@withLock "ERROR: Worker navigated away from its approved host."
+                val state = snapshot(stateRaw)
                 problem(state)?.let { return@withLock it }
-                val result = decode(eval(view, """(function(){
+                val result = decode(eval(view, guardHost("""(function(){
                     var b = document.querySelector('button[aria-label*="new chat" i], a[aria-label*="new chat" i], [data-testid="new-chat-button"]');
                     if (!b) return 'NOT_FOUND'; b.click(); return 'STARTED';
-                })()"""))
+                })()""", expectedHost)))
+                if (result == "ORIGIN_CHANGED") return@withLock "ERROR: Worker navigated away from its approved host."
                 if (result == "STARTED") { lastSend.remove(tabId); "New chat requested; check page readiness before sending." } else "ERROR: New chat control not found. Open a new chat manually."
             } catch (e: kotlinx.coroutines.TimeoutCancellationException) { "ERROR: Worker not responding." }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
@@ -141,20 +152,138 @@ object WebAiBridge {
         }
     }
 
+    private suspend fun scanRaw(view: WebView, host: String): JSONObject {
+        val raw = decode(eval(view, guardHost(PageReaderEngine.scanJs, host)))
+        if (raw == "ORIGIN_CHANGED") error("origin_changed")
+        return JSONObject(raw)
+    }
     suspend fun scanPage(tabId: String, expectedHost: String): String {
         val view = views[tabId] ?: return "ERROR: Worker not loaded."
         if (expectedHost.isBlank()) return "ERROR: Worker host unavailable."
-        return try {
-            val raw = decode(eval(view, guardHost(PageReaderEngine.scanJs, expectedHost)))
-            if (raw == "ORIGIN_CHANGED") "ERROR: Worker navigated away from its approved HTTPS host." else org.json.JSONObject(raw).toString()
-        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-        catch (_: Exception) { "ERROR: Page scan failed." }
+        return locks.getOrPut(tabId) { Mutex() }.withLock {
+            try { scanRaw(view, expectedHost).also { lastScans[tabId] = it }.toString() }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { "ERROR: Page scan failed or origin changed." }
+        }
+    }
+    private fun actionError(code: String, message: String) = JSONObject().put("ok", false).put("error", JSONObject().put("code", code).put("message", message))
+    private fun diff(before: JSONObject, after: JSONObject): JSONObject {
+        fun map(o: JSONObject): Map<Int, String> {
+            val a = o.optJSONArray("elements") ?: JSONArray()
+            return (0 until a.length()).mapNotNull { a.optJSONObject(it) }.associate { it.optInt("id") to it.toString() }
+        }
+        val old = map(before); val now = map(after)
+        return JSONObject().put("added", JSONArray(now.keys.filter { it !in old }))
+            .put("removed", JSONArray(old.keys.filter { it !in now }))
+            .put("changed", JSONArray(now.keys.filter { it in old && now[it] != old[it] }))
+            .put("text_changed", before.optString("text") != after.optString("text"))
     }
 
-    suspend fun readPage(tabId: String): String {
+    /** Executes one action after a snapshot. A dispatched touch is not proof of a changed page. */
+    suspend fun performAction(tabId: String, host: String, action: String, args: JSONObject): String {
+        val view = views[tabId] ?: return actionError("needs_user", "Open the worker tab first.").toString()
+        if (host.isBlank()) return actionError("bad_args", "Worker host is missing.").toString()
+        return locks.getOrPut(tabId) { Mutex() }.withLock {
+            try {
+                val before = lastScans[tabId] ?: return@withLock actionError("ref_not_found", "Call snapshot first.").toString()
+                val clickRef = args.optString("ref")
+                val previousClick = unverifiedClick[tabId]
+                if (action == "click" && previousClick != null && previousClick.first == clickRef && SystemClock.elapsedRealtime() - previousClick.second < 10_000)
+                    return@withLock actionError("needs_user", "An earlier click had no verified effect. Check the tab before retrying.").toString()
+                val state = snapshot(eval(view, guardHost(snapshotJs, host)))
+                problem(state)?.let { return@withLock actionError("needs_user", it).toString() }
+                var strategy = "js"
+                when (action) {
+                    "click", "type", "scroll", "select", "press" -> {
+                        val op = when (action) { "click" -> "prepare_click"; "press" -> "prepare_key"; else -> action }
+                        val raw = decode(eval(view, guardHost(PageReaderEngine.actionJs(op, args), host)))
+                        if (raw == "ORIGIN_CHANGED") return@withLock actionError("needs_user", "Worker navigated to another host.").toString()
+                        val result = JSONObject(raw)
+                        if (!result.optBoolean("ok")) return@withLock result.toString()
+                        if (action == "click") {
+                            val rect = result.getJSONObject("data")
+                            unverifiedClick[tabId] = clickRef to SystemClock.elapsedRealtime()
+                            val accepted = withContext(Dispatchers.Main) {
+                                val u = view.url?.let { Uri.parse(it) }
+                                if (views[tabId] !== view || u?.scheme != "https" || !u.host.equals(host, true) || view.width <= 0 || view.height <= 0) false
+                                else {
+                                    val x = (rect.optDouble("x") * view.width / rect.optDouble("width")).toFloat()
+                                    val y = (rect.optDouble("y") * view.height / rect.optDouble("height")).toFloat()
+                                    if (!x.isFinite() || !y.isFinite() || x < 0 || y < 0 || x >= view.width || y >= view.height) false
+                                    else {
+                                        val now = SystemClock.uptimeMillis()
+                                        val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0)
+                                        val up = MotionEvent.obtain(now, now + 60, MotionEvent.ACTION_UP, x, y, 0)
+                                        try { val ok = view.dispatchTouchEvent(down); view.dispatchTouchEvent(up); ok } finally { down.recycle(); up.recycle() }
+                                    }
+                                }
+                            }
+                            if (!accepted) return@withLock actionError("not_clickable", "Touch was not accepted; no fallback click was sent.").toString()
+                            strategy = "MotionEvent"
+                        }
+                        if (action == "press" || (action == "type" && args.optBoolean("submit", false))) {
+                            val key = if (action == "type") "Enter" else args.optString("key")
+                            val code = when (key.lowercase()) { "enter" -> KeyEvent.KEYCODE_ENTER; "escape" -> KeyEvent.KEYCODE_ESCAPE; "tab" -> KeyEvent.KEYCODE_TAB; "arrowdown" -> KeyEvent.KEYCODE_DPAD_DOWN; "arrowup" -> KeyEvent.KEYCODE_DPAD_UP; "arrowleft" -> KeyEvent.KEYCODE_DPAD_LEFT; "arrowright" -> KeyEvent.KEYCODE_DPAD_RIGHT; else -> return@withLock actionError("bad_args", "Unsupported key.").toString() }
+                            val sent = withContext(Dispatchers.Main) {
+                                val u = view.url?.let { Uri.parse(it) }
+                                if (views[tabId] !== view || u?.scheme != "https" || !u.host.equals(host, true)) false else {
+                                    view.requestFocus(); view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code)); view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+                                }
+                            }
+                            if (!sent) return@withLock actionError("needs_user", "Key dispatch not confirmed.").toString()
+                            strategy = if (action == "type") "native_setter+KeyEvent" else "KeyEvent"
+                        }
+                    }
+                    "go_to" -> {
+                        val url = Uri.parse(args.optString("url"))
+                        if (url.scheme != "https" || !url.host.equals(host, true) || url.userInfo != null || (url.port != -1 && url.port != 443)) return@withLock actionError("needs_user", "Only HTTPS URLs on the worker's current host are allowed.").toString()
+                        withContext(Dispatchers.Main) { view.loadUrl(url.toString()) }; strategy = "WebView.loadUrl"
+                    }
+                    "back" -> {
+                        val available = withContext(Dispatchers.Main) { if (view.canGoBack()) { view.goBack(); true } else false }
+                        if (!available) return@withLock actionError("bad_args", "No previous page.").toString()
+                        strategy = "WebView.goBack"
+                    }
+                    else -> return@withLock actionError("bad_args", "Unsupported action.").toString()
+                }
+                delay(600) // A bounded settle interval; not a claim that a network page has finished loading.
+                val after = try { scanRaw(view, host) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) {
+                    lastScans.remove(tabId)
+                    return@withLock actionError("needs_user", "Action dispatched but the new page could not be inspected; check it before retrying.").toString()
+                }
+                lastScans[tabId] = after
+                val changes = diff(before, after)
+                if (action == "click" && (changes.optJSONArray("added")?.length() ?: 0) + (changes.optJSONArray("removed")?.length() ?: 0) + (changes.optJSONArray("changed")?.length() ?: 0) > 0) unverifiedClick.remove(tabId)
+                JSONObject().put("ok", true).put("data", JSONObject().put("strategy", strategy).put("dispatched", true)
+                    .put("effect_verified", action == "type" || action == "select").put("diff", changes).put("snapshot", after)).toString()
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { actionError("needs_user", "Page action could not be completed; check the worker tab before retrying.").toString() }
+        }
+    }
+
+    suspend fun waitFor(tabId: String, host: String, text: String, seconds: Int): String {
+        val view = views[tabId] ?: return actionError("needs_user", "Open the worker tab first.").toString()
+        if (text.isBlank()) return actionError("bad_args", "Text is required.").toString()
+        return locks.getOrPut(tabId) { Mutex() }.withLock {
+            try {
+                val deadline = SystemClock.elapsedRealtime() + seconds.coerceIn(1, 10) * 1000L
+                while (SystemClock.elapsedRealtime() < deadline) {
+                    val page = scanRaw(view, host); lastScans[tabId] = page
+                    if (page.optString("text").contains(text, true)) return@withLock JSONObject().put("ok", true).put("data", JSONObject().put("matched", true).put("snapshot", page)).toString()
+                    delay(500)
+                }
+                actionError("timeout", "Text not observed before timeout.").toString()
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { actionError("needs_user", "Page unavailable or origin changed.").toString() }
+        }
+    }
+
+    suspend fun readPage(tabId: String, expectedHost: String? = null): String {
         val view = views[tabId] ?: return "ERROR: Web AI tab is not loaded. Open it first."
         return try {
-            val s = snapshot(eval(view, snapshotJs))
+            val raw = eval(view, guardHost(snapshotJs, expectedHost))
+            if (decode(raw) == "ORIGIN_CHANGED") return "ERROR: Worker navigated away from its approved host."
+            val s = snapshot(raw)
             problem(s) ?: s.answers.lastOrNull() ?: "ERROR: No assistant answer found."
         } catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (e: Exception) { "ERROR: Could not read Web AI: ${e.message}" }
@@ -207,6 +336,8 @@ object WebAiBridge {
                     "ORIGIN_CHANGED" -> return@withLock "ERROR: Worker has navigated away from its approved HTTPS host."
                     "LOGIN" -> return@withLock "ERROR: Sign in to this Web AI tab first."
                     "NO_INPUT" -> return@withLock "ERROR: Message box not found. Open the tab and check it."
+                    "DRAFT_PRESENT" -> return@withLock "ERROR: Worker already has an unsent draft. Open the tab before retrying."
+                    "INPUT_FAILED" -> return@withLock "ERROR: The worker did not accept the message. Check the tab before retrying."
                 }
                 delay(400) // Allow reactive frontends to enable the send control.
                 // Record before clicking: cancellation after a JS click cannot unsend it.
@@ -219,7 +350,7 @@ object WebAiBridge {
                 var last = ""
                 var stable = 0
                 while (System.currentTimeMillis() < deadline) {
-                    delay(1500)
+                    delay(1000)
                     if (views[tabId] !== view) return@withLock "ERROR: Web AI tab was closed."
                     val state = snapshot(eval(view, snapshotJs))
                     problem(state)?.let { return@withLock it }
@@ -227,7 +358,7 @@ object WebAiBridge {
                     val changed = answer.isNotBlank() && (state.answers.size > before.answers.size || answer != before.answers.lastOrNull().orEmpty())
                     if (changed && answer == last && !state.stop) stable++ else stable = 0
                     last = answer
-                    if (stable >= 4) return@withLock answer.take(16_000)
+                    if (stable >= 3) return@withLock answer.take(16_000)
                 }
                 "ERROR: No complete answer detected. Check the Web AI tab; the message may already have been sent."
             } catch (e: kotlinx.coroutines.TimeoutCancellationException) {

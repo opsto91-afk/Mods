@@ -45,3 +45,32 @@ assert(inventory.elements.some(e => e.label === 'Next'));
 assert(!JSON.stringify(inventory).includes('supersecret'));
 assert(!JSON.stringify(inventory).includes('private draft'));
 console.log('Page reader fixture passed: control inventory, shadow DOM, sensitive field values omitted.');
+// Exercise the actual JS action source without trusting values or hardcoded DOM ids.
+const actionStart = readerSource.indexOf('"""', readerSource.indexOf('fun actionJs'));
+const actionTemplate = readerSource.slice(actionStart + 3, readerSource.indexOf('"""', actionStart + 3));
+function act(win, operation, args) {
+  return JSON.parse(win.eval(actionTemplate.replace('$input', JSON.stringify(JSON.stringify(args))).replace('$operation', JSON.stringify(operation))));
+}
+page.window.HTMLElement.prototype.scrollIntoView = function() {};
+page.window.HTMLElement.prototype.getBoundingClientRect = function() { return {left:10,top:20,width:90,height:25,right:100,bottom:45}; };
+const first = JSON.parse(page.window.eval(reader));
+const sendRef = first.elements.find(e => e.label === 'Send').id;
+const passwordRef = first.elements.find(e => e.label === '[sensitive]').id;
+const fieldRef = first.elements.find(e => e.role === 'textarea').id;
+assert.equal(JSON.parse(page.window.eval(reader)).elements.find(e => e.label === 'Send').id, sendRef);
+assert.equal(act(page.window, 'prepare_click', {ref:sendRef}).ok, true);
+assert.equal(act(page.window, 'type', {ref:passwordRef,text:'nope'}).error.code, 'needs_user');
+assert.equal(act(page.window, 'type', {ref:fieldRef,text:'hello'}).ok, true);
+assert.equal(page.window.document.querySelector('textarea').value, 'hello');
+page.window.document.querySelector('button').remove();
+assert.equal(act(page.window, 'prepare_click', {ref:sendRef}).error.code, 'ref_not_found');
+console.log('Action fixture passed: stable refs, stale refs, sensitive fields, React-style input.');
+const draftDom = new JSDOM('<body><textarea>unfinished draft</textarea></body>', {url:'https://claude.ai/chat/a',runScripts:'outside-only'});
+assert.equal(draftDom.window.eval(insert), 'DRAFT_PRESENT');
+assert.equal(draftDom.window.document.querySelector('textarea').value, 'unfinished draft');
+const deleteButton = page.window.document.createElement('button');
+deleteButton.setAttribute('aria-label', 'Delete conversation'); page.window.document.body.append(deleteButton);
+const s2 = JSON.parse(page.window.eval(reader));
+const deleteRef = s2.elements.find(e => e.label === 'Delete conversation').id;
+assert.equal(act(page.window, 'prepare_click', {ref:deleteRef}).error.code, 'needs_user');
+console.log('Safety fixtures passed: preserve draft and block labeled destructive page controls.');

@@ -99,7 +99,7 @@ fun WebAiScreen(vm: MainViewModel, onOpenDrawer: () -> Unit, visible: Boolean, m
     val c = LocalPetaColors.current
     val allTabs by vm.webTabs.collectAsState()
     val chat by vm.current.collectAsState()
-    val tabs = allTabs.filter { it.chatId == chat?.id || it.chatId == null }
+    val tabs = allTabs.filter { it.chatId == chat?.id }
     val activeId by vm.activeWebTab.collectAsState()
     val presets by vm.webAi.collectAsState()
     val active = tabs.firstOrNull { it.id == activeId } ?: tabs.firstOrNull()
@@ -240,6 +240,8 @@ private fun WebSessionView(vm: MainViewModel, tab: WebTab, holders: MutableMap<S
     var prompt by remember { mutableStateOf("") }
     var showSendBar by remember { mutableStateOf(false) }
     var askResult by remember { mutableStateOf<String?>(null) }
+    var showConsole by remember { mutableStateOf(false) }
+    if (showConsole && visible) WorkerConsole(tab = tab, onClose = { showConsole = false })
     val readerScope = rememberCoroutineScope()
     if (askResult != null) {
         AlertDialog(onDismissRequest = { askResult = null }, title = { Text("Page reader · controls") },
@@ -301,6 +303,7 @@ private fun WebSessionView(vm: MainViewModel, tab: WebTab, holders: MutableMap<S
             }
             override fun onPageFinished(view: WebView?, url: String?) {
                 currentUrl = url.orEmpty(); canGoBack = view?.canGoBack() == true; canGoForward = view?.canGoForward() == true
+                if (url != null) vm.rememberWebTabLocation(tab.id, url)
                 pageTitle = view?.title?.takeIf { it.isNotBlank() } ?: pageTitle
                 view?.evaluateJavascript(
                     "(function(){var t=(document.body?document.body.innerText:'').toLowerCase();"
@@ -343,8 +346,8 @@ private fun WebSessionView(vm: MainViewModel, tab: WebTab, holders: MutableMap<S
             }
         }
         if (holder.loadedUrl.isBlank()) {
-            holder.loadedUrl = tab.url
-            wv.loadUrl(tab.url)
+            holder.loadedUrl = tab.lastUrl ?: tab.url
+            wv.loadUrl(holder.loadedUrl)
         }
         onDispose { }
     }
@@ -375,6 +378,10 @@ private fun WebSessionView(vm: MainViewModel, tab: WebTab, holders: MutableMap<S
                     Icon(Icons.Filled.MoreVert, "More", tint = c.text, modifier = Modifier.size(18.dp))
                 }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, modifier = Modifier.background(c.surface)) {
+                    DropdownMenuItem(
+                        text = { Text("Test console", color = c.text) },
+                        onClick = { menu = false; showConsole = true }
+                    )
                     DropdownMenuItem(
                         text = { Text("Reader view · controls", color = c.text) },
                         onClick = { menu = false; askResult = "Scanning…"; readerScope.launch {

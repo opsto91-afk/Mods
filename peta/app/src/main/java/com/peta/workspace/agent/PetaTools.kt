@@ -224,7 +224,7 @@ object PetaTools {
 
     fun availableWebTabs(c: Context, chatId: String?): List<com.peta.workspace.web.WebTab> {
         if (chatId == null) return emptyList()
-        return WebTabStore.list(c).filter { it.chatId == chatId || it.chatId == null }
+        return WebTabStore.list(c).filter { it.chatId == chatId }
     }
 
     private fun resolveWebTabId(c: Context, chatId: String?, requested: String): String? {

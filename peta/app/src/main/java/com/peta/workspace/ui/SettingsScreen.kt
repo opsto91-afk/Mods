@@ -128,7 +128,7 @@ private fun SettingsHome(vm: MainViewModel, onOpen: (String) -> Unit) {
         item { SettingRow("General", "Theme, behavior, workspace, privacy") { onOpen("general") } }
         item {
             Spacer(Modifier.height(12.dp))
-            Text("TSRK 1.6.0", color = c.subtext, fontSize = 11.sp)
+            Text("TSRK 1.7.0", color = c.subtext, fontSize = 11.sp)
         }
     }
 }
@@ -736,7 +736,7 @@ private fun AgentControls() {
         Row(Modifier.horizontalScroll(rememberScrollState())) {
             com.peta.workspace.agent.AgentPermission.entries.forEach { mode -> TextButton(onClick = { updateAgent(agentConfig.copy(permission = mode)) }) { Text(mode.label, color = if (agentConfig.permission == mode) c.accent else c.subtext) } }
         }
-        Text("Folder reads, writes, uploads and deletes always require approval. Delete is permanent. Sensitive-name and path checks are not a substitute for reviewing files.", color = c.subtext, fontSize = 11.sp)
+        Text("Allow all skips most confirmations, including file sharing and writes. Deletes always require approval; sensitive-name and path checks still apply.", color = c.subtext, fontSize = 11.sp)
     }
 }
 

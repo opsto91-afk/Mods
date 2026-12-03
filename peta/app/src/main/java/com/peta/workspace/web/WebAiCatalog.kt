@@ -94,7 +94,8 @@ data class WebTab(
     val url: String,
     val createdAt: Long = System.currentTimeMillis(),
     val pinned: Boolean = false,
-    val chatId: String? = null
+    val chatId: String? = null,
+    val lastUrl: String? = null
 )
 
 object WebTabStore {
@@ -111,7 +112,8 @@ object WebTabStore {
                     o.optString("id", UUID.randomUUID().toString()),
                     o.optString("presetId"), o.optString("title"), o.optString("url"),
                     o.optLong("createdAt"), o.optBoolean("pinned"),
-                    if (o.isNull("chatId")) null else o.optString("chatId").ifBlank { null }
+                    if (o.isNull("chatId")) null else o.optString("chatId").ifBlank { null },
+                    if (o.isNull("lastUrl")) null else o.optString("lastUrl").ifBlank { null }
                 )
             }
         }.getOrDefault(emptyList())
@@ -121,7 +123,7 @@ object WebTabStore {
         file(c).writeText(JSONArray(tabs.map { t ->
             JSONObject().apply {
                 put("id", t.id); put("presetId", t.presetId); put("title", t.title)
-                put("url", t.url); put("createdAt", t.createdAt); put("pinned", t.pinned); put("chatId", t.chatId ?: JSONObject.NULL)
+                put("url", t.url); put("createdAt", t.createdAt); put("pinned", t.pinned); put("chatId", t.chatId ?: JSONObject.NULL); put("lastUrl", t.lastUrl ?: JSONObject.NULL)
             }
         }).toString())
     }

@@ -115,11 +115,19 @@ fun PetaRoot(vm: MainViewModel) {
     }
 
     approval?.let { request ->
+        var detailsExpanded by remember(request) { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { vm.answerApproval(false) },
-            title = { Text("Allow action?") },
-            text = { Column { Text(request.summary); Spacer(Modifier.height(8.dp)); Text(request.details, maxLines = 12, overflow = TextOverflow.Ellipsis, fontSize = 12.sp) } },
-            confirmButton = { TextButton(onClick = { vm.answerApproval(true) }) { Text("Allow") } },
+            title = { Text("Allow ${request.summary}?") },
+            text = { Column {
+                Text(if (request.canAllowAll) "Allow all skips future confirmations, including file sharing and writes. Deletes still require confirmation." else "This action always requires confirmation.", fontSize = 12.sp)
+                Text(request.details, maxLines = if (detailsExpanded) 12 else 3, overflow = TextOverflow.Ellipsis, fontSize = 12.sp)
+                TextButton(onClick = { detailsExpanded = !detailsExpanded }) { Text(if (detailsExpanded) "Less" else "View details") }
+            } },
+            confirmButton = { Row {
+                TextButton(onClick = { vm.answerApproval(true) }) { Text("Allow once") }
+                if (request.canAllowAll) TextButton(onClick = { vm.answerApproval(true, allowAll = true) }) { Text("Allow all") }
+            } },
             dismissButton = { TextButton(onClick = { vm.answerApproval(false) }) { Text("Deny") } }
         )
     }

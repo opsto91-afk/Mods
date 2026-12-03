@@ -47,7 +47,7 @@ enum class MainTab(val label: String) {
     CHAT("Chat"), WEB("Web AI"), PROJECTS("Projects"), TOOLS("Tools"), SAVED("Saved"), INBOX("Inbox"), SETTINGS("Settings")
 }
 
-data class ToolApproval(val summary: String, val details: String)
+data class ToolApproval(val summary: String, val details: String, val canAllowAll: Boolean = true)
 
 data class PendingAttachment(val name: String, val mimeType: String, val path: String, val size: Long)
 
@@ -151,7 +151,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val approval: StateFlow<ToolApproval?> = _approval.asStateFlow()
     private var approvalResult: CompletableDeferred<Boolean>? = null
 
-    fun answerApproval(approved: Boolean) { approvalResult?.complete(approved) }
+    fun answerApproval(approved: Boolean, allowAll: Boolean = false) {
+        if (allowAll && approved && _approval.value?.canAllowAll == true) setAgentPermission(com.peta.workspace.agent.AgentPermission.ALL)
+        approvalResult?.complete(approved)
+    }
+    fun setAgentPermission(mode: com.peta.workspace.agent.AgentPermission) {
+        val config = com.peta.workspace.agent.AgentSettings.load(c)
+        com.peta.workspace.agent.AgentSettings.save(c, config.copy(permission = mode))
+        toast("Agent permission: ${mode.label}")
+    }
 
     private var agentJob: Job? = null
     private var saveJob: Job? = null
@@ -166,6 +174,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             _chats.value = chats
             _current.value = chats.first()
+        }
+        // Legacy global tabs are adopted by the chat open on upgrade; no tab data is deleted.
+        val owner = _current.value?.id
+        if (owner != null && _webTabs.value.any { it.chatId == null }) {
+            val migrated = _webTabs.value.map { if (it.chatId == null) it.copy(chatId = owner) else it }
+            WebTabStore.save(c, migrated)
+            _webTabs.value = migrated
         }
         loadDraft(_current.value?.id)
     }
@@ -267,7 +282,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val chat = _current.value ?: return
         if (text.isBlank() && _attachments.value.isEmpty()) return
         if (_busy.value) return
-        val directTab = chat.directWebTabId?.let { id -> _webTabs.value.firstOrNull { it.id == id && (it.chatId == null || it.chatId == chat.id) } }
+        val directTab = chat.directWebTabId?.let { id -> _webTabs.value.firstOrNull { it.id == id && it.chatId == chat.id } }
         if (chat.directWebTabId != null && directTab == null) { toast("Web AI tab not found — choose another tab"); return }
         if (chat.agentMode && _attachments.value.isNotEmpty()) { toast("Agent attachments: choose a workspace folder and refer to the file path; finishing an upload may require the Web AI tab"); return }
         if (directTab != null && _attachments.value.isNotEmpty()) { toast("Direct Web AI chat supports text only; upload files in the Web AI tab") ; return }
@@ -316,20 +331,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             _liveText.value = text
                             _liveTools.value = tools
                         }
+                        override fun switchTab(id: String) { selectWebTab(id); selectTab(MainTab.WEB) }
                         override suspend fun approve(call: com.peta.workspace.ai.ToolCallSpec): Boolean {
                             val response = CompletableDeferred<Boolean>()
                             approvalResult = response
                             val ordered = org.json.JSONObject().apply {
-                                for (key in listOf("name", "path", "message", "content", "data")) if (call.args.has(key)) {
+                                for (key in listOf("site", "name", "ref", "path", "text", "message", "content", "data")) if (call.args.has(key)) {
                                     val value = call.args.optString(key)
                                     put(key, if (key == "data") "[base64 image: ${value.length} characters]" else value.take(1800) + if (value.length > 1800) " … [truncated]" else "")
                                 }
                                 for (key in call.args.keys()) if (!has(key)) put(key, call.args.opt(key))
                             }
-                            val worker = call.args.optString("name")
+                            val worker = call.args.optString("site").ifBlank { call.args.optString("name") }
                             val target = com.peta.workspace.agent.PetaTools.availableWebTabs(c, base.id).filter { it.id == worker || it.title.equals(worker, true) }.singleOrNull()
                             if (target != null) ordered.put("approved_worker_url", target.url)
-                            _approval.value = ToolApproval(call.name, ordered.toString(2).take(3500))
+                            _approval.value = ToolApproval(call.name, ordered.toString(2).take(3500), chat.agentMode && call.name !in setOf("delete_file", "fs_delete", "logout"))
                             return try { withTimeoutOrNull(120_000) { response.await() } ?: false }
                             finally { _approval.value = null; approvalResult = null }
                         }
@@ -419,11 +435,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun selectWebTab(id: String) { _activeWebTab.value = id }
 
+    fun rememberWebTabLocation(id: String, url: String) {
+        val tab = _webTabs.value.firstOrNull { it.id == id } ?: return
+        val original = Uri.parse(tab.url)
+        val current = runCatching { Uri.parse(url) }.getOrNull() ?: return
+        if (current.scheme != "https" || !current.host.equals(original.host, true) || current.userInfo != null || current.port != original.port || url.length > 2048) return
+        // Do not persist query strings, fragments, or recognizable auth/credential paths.
+        if (Regex("(?i)(token|secret|password|credential|api.?key|login|signin|oauth|callback)").containsMatchIn(current.path.orEmpty())) return
+        val cleaned = current.buildUpon().clearQuery().fragment(null).build().toString()
+        if (tab.lastUrl == cleaned) return
+        val updated = _webTabs.value.map { if (it.id == id) it.copy(lastUrl = cleaned) else it }
+        _webTabs.value = updated
+        WebTabStore.save(c, updated)
+    }
+
     fun closeWebTab(id: String) {
         val list = _webTabs.value.filterNot { it.id == id }
         _webTabs.value = list
         WebTabStore.save(c, list)
-        if (_activeWebTab.value == id) _activeWebTab.value = list.lastOrNull()?.id
+        if (_activeWebTab.value == id) _activeWebTab.value = list.lastOrNull { it.chatId == _current.value?.id }?.id
     }
 
     fun renameWebTab(id: String, title: String) {
@@ -609,7 +639,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setDirectWebTab(tabId: String?) {
         if (_busy.value) return
         val chat = _current.value ?: return
-        if (tabId != null && _webTabs.value.none { it.id == tabId && (it.chatId == null || it.chatId == chat.id) }) return
+        if (tabId != null && _webTabs.value.none { it.id == tabId && it.chatId == chat.id }) return
         _current.value = persist(chat.copy(directWebTabId = tabId, agentMode = false))
         if (tabId != null) _researchMode.value = "Chat"
         toast(if (tabId == null) "API chat" else "Direct Web AI chat")
