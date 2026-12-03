@@ -136,6 +136,24 @@ object WebAiBridge {
         catch (e: Exception) { "unavailable" }
     }
 
+    /** Counts and state only: no conversation text, URLs, labels or DOM exported. */
+    suspend fun replyDiagnostics(tabId: String, expectedHost: String): String {
+        val view = views[tabId] ?: return "ERROR: Worker not loaded."
+        if (expectedHost.isBlank()) return "ERROR: Worker host unavailable."
+        return locks.getOrPut(tabId) { Mutex() }.withLock {
+            try {
+                val raw = eval(view, guardHost(snapshotJs, expectedHost))
+                if (decode(raw) == "ORIGIN_CHANGED") return@withLock "ERROR: Worker navigated away from its approved host."
+                val state = snapshot(raw)
+                JSONObject().put("matched_answers", state.answers.size).put("busy", state.stop)
+                    .put("input_present", state.ready).put("login_screen", state.login)
+                    .put("blocked_indicator", state.blocked)
+                    .put("note", "Counts only. Does not establish send or reply completion.").toString()
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { "ERROR: Reply diagnostics unavailable." }
+        }
+    }
+
     suspend fun newChat(tabId: String, expectedHost: String? = null): String {
         val view = views[tabId] ?: return "ERROR: Worker not loaded."
         return locks.getOrPut(tabId) { Mutex() }.withLock {
@@ -190,7 +208,9 @@ object WebAiBridge {
         return locks.getOrPut(tabId) { Mutex() }.withLock {
             try {
                 val before = lastScans[tabId] ?: return@withLock actionError("ref_not_found", "Call snapshot first.").toString()
-                val clickRef = args.optString("ref")
+                // Element id is stable across scans in the same document. Do not let a
+                // new snapshot token bypass the duplicate unverified click guard.
+                val clickRef = args.optString("ref").substringAfterLast(":", args.optString("ref"))
                 val previousClick = unverifiedClick[tabId]
                 if (action == "click" && previousClick != null && previousClick.first == clickRef && SystemClock.elapsedRealtime() - previousClick.second < 10_000)
                     return@withLock actionError("needs_user", "An earlier click had no verified effect. Check the tab before retrying.").toString()

@@ -10,6 +10,10 @@ object PageReaderEngine {
           window.__petaIds = window.__petaIds || new WeakMap();
           window.__petaCounter = window.__petaCounter || 0;
           var refs = new Map();
+          // Snapshot-qualified references cannot accidentally target a later scan.
+          var bytes = new Uint32Array(4);
+          crypto.getRandomValues(bytes);
+          var snapshotId = 's' + Array.from(bytes, function(n) { return n.toString(16).padStart(8, '0'); }).join('');
           function scrub(s) {
             s = String(s || '').replace(/\s+/g,' ').trim();
             if (/password|passcode|secret|credential|api.?key|token|sk-[a-z0-9]{8,}/i.test(s)) return '[sensitive]';
@@ -43,8 +47,9 @@ object PageReaderEngine {
               var region=(y < innerHeight/3 ? 'top' : y < 2*innerHeight/3 ? 'middle' : 'bottom') + '-' + (x < innerWidth/3 ? 'left' : x < 2*innerWidth/3 ? 'center' : 'right');
               var id=window.__petaIds.get(e);
               if (!id) { id=++window.__petaCounter; window.__petaIds.set(e,id); }
-              refs.set(String(id), {el:e, dx:dx, dy:dy, identity:identity(e)});
-              out.push({id:id, role: (!interactive && scroller) ? 'scroll_area' : (e.getAttribute('role') || e.tagName.toLowerCase()), label:label, disabled:!!e.disabled || e.getAttribute('aria-disabled')==='true', checked:e.getAttribute('aria-checked') || (e.checked ? 'true' : ''), expanded:e.getAttribute('aria-expanded')||'', x:x,y:y,w:w,h:h,region:region,offscreen:y+h<0 || y>innerHeight || x+w<0 || x>innerWidth});
+              var ref='@'+snapshotId+':e'+id;
+              refs.set(ref, {el:e, dx:dx, dy:dy, identity:identity(e)});
+              out.push({id:id,ref:ref, role: (!interactive && scroller) ? 'scroll_area' : (e.getAttribute('role') || e.tagName.toLowerCase()), label:label, disabled:!!e.disabled || e.getAttribute('aria-disabled')==='true', checked:e.getAttribute('aria-checked') || (e.checked ? 'true' : ''), expanded:e.getAttribute('aria-expanded')||'', x:x,y:y,w:w,h:h,region:region,offscreen:y+h<0 || y>innerHeight || x+w<0 || x>innerWidth});
             }
           }
           scan(document,0,0,0);
@@ -56,7 +61,7 @@ object PageReaderEngine {
             text=(clone.innerText || clone.textContent || '').replace(/\s+/g,' ').trim().slice(0,2000);
             text=text.replace(/(sk-[a-z0-9_-]{8,}|bearer\s+[a-z0-9._-]{8,})/gi,'[redacted]');
           } catch (_) {}
-          return JSON.stringify({url:location.origin+location.pathname,title:scrub(document.title),width:innerWidth,height:innerHeight,elements:out,text:text,truncated:out.length>=max});
+          return JSON.stringify({snapshot_id:snapshotId,url:location.origin+location.pathname,title:scrub(document.title),width:innerWidth,height:innerHeight,elements:out,text:text,truncated:out.length>=max || count>=4000});
         })()
     """.trimIndent()
 
@@ -73,7 +78,7 @@ object PageReaderEngine {
           var e = entry && entry.el;
           var needsRef = ['prepare_click','type','select'].indexOf(action)>=0 || (action==='scroll' && a.target && a.target!=='page');
           if (action==='scroll' && a.target && a.target!=='page') { entry=window.__petaSnapshotRefs && window.__petaSnapshotRefs.get(String(a.target)); e=entry && entry.el; }
-          if (needsRef && (!e || !e.isConnected)) return fail('ref_not_found','Call snapshot again.');
+          if (needsRef && (!e || !e.isConnected)) return fail('ref_not_found','Use the complete ref from the latest snapshot; do not reuse an older ref.');
           if (e && entry) {
             var editor=e.matches('input,textarea,[contenteditable="true"]');
             var identity=[e.tagName, e.getAttribute('role') || '', e.getAttribute('type') || '',

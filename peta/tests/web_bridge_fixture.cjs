@@ -54,10 +54,16 @@ function act(win, operation, args) {
 page.window.HTMLElement.prototype.scrollIntoView = function() {};
 page.window.HTMLElement.prototype.getBoundingClientRect = function() { return {left:10,top:20,width:90,height:25,right:100,bottom:45}; };
 const first = JSON.parse(page.window.eval(reader));
-const sendRef = first.elements.find(e => e.label === 'Send').id;
-const passwordRef = first.elements.find(e => e.label === '[sensitive]').id;
-const fieldRef = first.elements.find(e => e.role === 'textarea').id;
-assert.equal(JSON.parse(page.window.eval(reader)).elements.find(e => e.label === 'Send').id, sendRef);
+const sendId = first.elements.find(e => e.label === 'Send').id;
+const staleRef = first.elements.find(e => e.label === 'Send').ref;
+const second = JSON.parse(page.window.eval(reader));
+const sendRef = second.elements.find(e => e.label === 'Send').ref;
+const passwordRef = second.elements.find(e => e.label === '[sensitive]').ref;
+const fieldRef = second.elements.find(e => e.role === 'textarea').ref;
+assert.equal(second.elements.find(e => e.label === 'Send').id, sendId);
+assert.notEqual(sendRef, staleRef);
+assert.equal(act(page.window, 'prepare_click', {ref:staleRef}).error.code, 'ref_not_found');
+assert.equal(act(page.window, 'prepare_click', {ref:String(sendId)}).error.code, 'ref_not_found');
 assert.equal(act(page.window, 'prepare_click', {ref:sendRef}).ok, true);
 assert.equal(act(page.window, 'type', {ref:passwordRef,text:'nope'}).error.code, 'needs_user');
 assert.equal(act(page.window, 'type', {ref:fieldRef,text:'hello'}).ok, true);
@@ -71,7 +77,7 @@ assert.equal(draftDom.window.document.querySelector('textarea').value, 'unfinish
 const deleteButton = page.window.document.createElement('button');
 deleteButton.setAttribute('aria-label', 'Delete conversation'); page.window.document.body.append(deleteButton);
 const s2 = JSON.parse(page.window.eval(reader));
-const deleteRef = s2.elements.find(e => e.label === 'Delete conversation').id;
+const deleteRef = s2.elements.find(e => e.label === 'Delete conversation').ref;
 assert.equal(act(page.window, 'prepare_click', {ref:deleteRef}).error.code, 'needs_user');
 console.log('Safety fixtures passed: preserve draft and block labeled destructive page controls.');
 // Venice's user bubbles also have .assistant-content. Only .assistant .prose is a reply.
@@ -86,12 +92,12 @@ const otherSite = new JSDOM('<body><div class="assistant"><div class="prose">Not
 Object.defineProperty(otherSite.window.HTMLElement.prototype,'innerText',{get(){ return this.textContent; }});
 assert.deepEqual(JSON.parse(otherSite.window.eval(snapshot)).answers,[]);
 const guardedButton = page.window.document.createElement('button'); guardedButton.setAttribute('aria-label','Next'); page.window.document.body.append(guardedButton);
-let guardedScan = JSON.parse(page.window.eval(reader)); let guardedRef = guardedScan.elements.find(e => e.label === 'Next' && e.role === 'button').id;
+let guardedScan = JSON.parse(page.window.eval(reader)); let guardedRef = guardedScan.elements.find(e => e.label === 'Next' && e.role === 'button').ref;
 // Shadow DOM also has Next; select the new light-DOM button by using a unique label.
-guardedButton.setAttribute('aria-label','Safe action'); guardedScan = JSON.parse(page.window.eval(reader)); guardedRef = guardedScan.elements.find(e => e.label === 'Safe action').id;
+guardedButton.setAttribute('aria-label','Safe action'); guardedScan = JSON.parse(page.window.eval(reader)); guardedRef = guardedScan.elements.find(e => e.label === 'Safe action').ref;
 guardedButton.setAttribute('aria-label','Delete account');
 assert.equal(act(page.window,'prepare_click',{ref:guardedRef}).error.code,'ref_not_found');
-guardedButton.setAttribute('aria-label','Safe action'); guardedScan = JSON.parse(page.window.eval(reader)); guardedRef = guardedScan.elements.find(e => e.label === 'Safe action').id;
+guardedButton.setAttribute('aria-label','Safe action'); guardedScan = JSON.parse(page.window.eval(reader)); guardedRef = guardedScan.elements.find(e => e.label === 'Safe action').ref;
 page.window.document.elementFromPoint = () => page.window.document.body;
 assert.equal(act(page.window,'prepare_click',{ref:guardedRef}).error.code,'not_clickable');
 console.log('Venice host-scoped reply and target identity/overlay safety fixtures passed.');
