@@ -241,6 +241,7 @@ private fun WebSessionView(vm: MainViewModel, tab: WebTab, holders: MutableMap<S
     var showSendBar by remember { mutableStateOf(false) }
     var askResult by remember { mutableStateOf<String?>(null) }
     var showConsole by remember { mutableStateOf(false) }
+    var approveHost by remember(tab.id) { mutableStateOf<String?>(null) }
     if (showConsole && visible) WorkerConsole(tab = tab, onClose = { showConsole = false })
     val readerScope = rememberCoroutineScope()
     if (askResult != null) {
@@ -293,6 +294,20 @@ private fun WebSessionView(vm: MainViewModel, tab: WebTab, holders: MutableMap<S
         }
     }
     WebAiBridge.register(tab.id, holder.webView)
+    approveHost?.let { candidate ->
+        AlertDialog(
+            onDismissRequest = { approveHost = null },
+            title = { Text(if (candidate.isBlank()) "Site cannot be approved" else "Approve current site?") },
+            text = { Text(if (candidate.isBlank()) "Only a secure HTTPS site on the standard port without URL credentials can be approved."
+                else "Currently approved: ${tab.automationHost.ifBlank { "none" }}\nNew site: $candidate\n\nOnly approve if you trust this site. TSRK may read and send messages on this exact host for this tab. Other hosts remain blocked; existing approval is replaced. No message is sent now.") },
+            confirmButton = { if (candidate.isNotBlank()) TextButton(onClick = {
+                val actualUrl = holder.webView.url.orEmpty()
+                vm.approveWebAutomationHost(tab.id, candidate, actualUrl)
+                approveHost = null
+            }) { Text("Approve site") } },
+            dismissButton = { TextButton(onClick = { approveHost = null }) { Text("Cancel") } }
+        )
+    }
 
     DisposableEffect(tab.id) {
         val wv = holder.webView
@@ -379,13 +394,17 @@ private fun WebSessionView(vm: MainViewModel, tab: WebTab, holders: MutableMap<S
                 }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, modifier = Modifier.background(c.surface)) {
                     DropdownMenuItem(
+                        text = { Text("Approve current site for automation", color = c.text) },
+                        onClick = { menu = false; approveHost = com.peta.workspace.web.HttpsHostPolicy.host(holder.webView.url.orEmpty()).orEmpty() }
+                    )
+                    DropdownMenuItem(
                         text = { Text("Test console", color = c.text) },
                         onClick = { menu = false; showConsole = true }
                     )
                     DropdownMenuItem(
                         text = { Text("Reader view · controls", color = c.text) },
                         onClick = { menu = false; askResult = "Scanning…"; readerScope.launch {
-                            val scanned = WebAiBridge.scanPage(tab.id, Uri.parse(tab.url).host.orEmpty())
+                            val scanned = WebAiBridge.scanPage(tab.id, tab.automationHost)
                             askResult = runCatching { org.json.JSONObject(scanned).toString(2) }.getOrDefault(scanned)
                         } }
                     )

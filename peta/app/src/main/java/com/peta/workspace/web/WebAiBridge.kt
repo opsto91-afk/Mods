@@ -35,7 +35,7 @@ object WebAiBridge {
     fun handleFileChooser(tabId: String, view: WebView?, callback: ValueCallback<Array<Uri>>?, params: WebChromeClient.FileChooserParams?): Boolean {
         val pending = pendingUploads.remove(tabId) ?: return false
         val host = view?.url?.let { Uri.parse(it) }
-        val safe = view === views[tabId] && host?.scheme.equals("https", true) && host?.host.equals(pending.expectedHost, true) && params?.mode == WebChromeClient.FileChooserParams.MODE_OPEN && callback != null
+        val safe = view === views[tabId] && host != null && HttpsHostPolicy.allowed(host.toString(), pending.expectedHost) && params?.mode == WebChromeClient.FileChooserParams.MODE_OPEN && callback != null
         callback?.onReceiveValue(if (safe) arrayOf(pending.uri) else null)
         pending.delivered.complete(safe)
         return true
@@ -214,7 +214,9 @@ object WebAiBridge {
                 val previousClick = unverifiedClick[tabId]
                 if (action == "click" && previousClick != null && previousClick.first == clickRef && SystemClock.elapsedRealtime() - previousClick.second < 10_000)
                     return@withLock actionError("needs_user", "An earlier click had no verified effect. Check the tab before retrying.").toString()
-                val state = snapshot(eval(view, guardHost(snapshotJs, host)))
+                val stateRaw = eval(view, guardHost(snapshotJs, host))
+                if (decode(stateRaw) == "ORIGIN_CHANGED") return@withLock actionError("needs_user", "Site host changed. Open the Web tab and approve the current site before retrying.").toString()
+                val state = snapshot(stateRaw)
                 problem(state)?.let { return@withLock actionError("needs_user", it).toString() }
                 var strategy = "js"
                 when (action) {
@@ -229,7 +231,7 @@ object WebAiBridge {
                             unverifiedClick[tabId] = clickRef to SystemClock.elapsedRealtime()
                             val accepted = withContext(Dispatchers.Main) {
                                 val u = view.url?.let { Uri.parse(it) }
-                                if (views[tabId] !== view || u?.scheme != "https" || !u.host.equals(host, true) || view.width <= 0 || view.height <= 0) false
+                                if (views[tabId] !== view || u == null || !HttpsHostPolicy.allowed(u.toString(), host) || view.width <= 0 || view.height <= 0) false
                                 else {
                                     val x = (rect.optDouble("x") * view.width / rect.optDouble("width")).toFloat()
                                     val y = (rect.optDouble("y") * view.height / rect.optDouble("height")).toFloat()
@@ -250,7 +252,7 @@ object WebAiBridge {
                             val code = when (key.lowercase()) { "enter" -> KeyEvent.KEYCODE_ENTER; "escape" -> KeyEvent.KEYCODE_ESCAPE; "tab" -> KeyEvent.KEYCODE_TAB; "arrowdown" -> KeyEvent.KEYCODE_DPAD_DOWN; "arrowup" -> KeyEvent.KEYCODE_DPAD_UP; "arrowleft" -> KeyEvent.KEYCODE_DPAD_LEFT; "arrowright" -> KeyEvent.KEYCODE_DPAD_RIGHT; else -> return@withLock actionError("bad_args", "Unsupported key.").toString() }
                             val sent = withContext(Dispatchers.Main) {
                                 val u = view.url?.let { Uri.parse(it) }
-                                if (views[tabId] !== view || u?.scheme != "https" || !u.host.equals(host, true)) false else {
+                                if (views[tabId] !== view || u == null || !HttpsHostPolicy.allowed(u.toString(), host)) false else {
                                     view.requestFocus(); view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code)); view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
                                 }
                             }
@@ -319,7 +321,7 @@ object WebAiBridge {
         val result = locks.getOrPut(tabId) { Mutex() }.withLock {
             try {
                 val current = withContext(Dispatchers.Main) { view.url?.let { Uri.parse(it) } }
-                if (!current?.scheme.equals("https", true) || !current?.host.equals(expectedHost, true)) return@withLock "ERROR: Worker has navigated away from its approved HTTPS host."
+                if (current == null || !HttpsHostPolicy.allowed(current.toString(), expectedHost)) return@withLock "ERROR: Site differs from this tab's approved HTTPS host. Open the Web AI tab → menu → Approve current site. Nothing was sent in this attempt."
                 problem(snapshot(eval(view, snapshotJs)))?.let { return@withLock it }
                 val pending = PendingUpload(uri, expectedHost, CompletableDeferred())
                 if (pendingUploads.putIfAbsent(tabId, pending) != null) return@withLock "ERROR: Another upload is already pending."
@@ -343,7 +345,7 @@ object WebAiBridge {
     }
 
     private fun guardHost(js: String, host: String?): String = if (host == null) js else
-        "(function(){if(location.protocol !== 'https:' || location.hostname.toLowerCase() !== ${JSONObject.quote(host.lowercase())}) return 'ORIGIN_CHANGED'; return $js;})()"
+        "(function(){if(location.protocol !== 'https:' || location.username || location.password || (location.port && location.port !== '443') || location.hostname.toLowerCase() !== ${JSONObject.quote(host.lowercase())}) return 'ORIGIN_CHANGED'; return $js;})()"
 
     suspend fun ask(tabId: String, prompt: String, timeoutMs: Long = 90_000, expectedHost: String? = null): String {
         val lock = locks.getOrPut(tabId) { Mutex() }
@@ -355,7 +357,7 @@ object WebAiBridge {
                 if (previous != null && previous.first == digest && android.os.SystemClock.elapsedRealtime() - previous.second < 10_000)
                     return@withLock "ERROR: Duplicate request suppressed; check the worker tab before retrying."
                 val beforeRaw = eval(view, guardHost(snapshotJs, expectedHost))
-                if (decode(beforeRaw) == "ORIGIN_CHANGED") return@withLock "ERROR: Worker has navigated away from its approved HTTPS host."
+                if (decode(beforeRaw) == "ORIGIN_CHANGED") return@withLock "ERROR: Site differs from this tab's approved HTTPS host. Open the Web AI tab → menu → Approve current site. Nothing was sent in this attempt."
                 val before = snapshot(beforeRaw)
                 problem(before)?.let { return@withLock it }
                 when (decode(eval(view, guardHost(insertJs(prompt), expectedHost)))) {

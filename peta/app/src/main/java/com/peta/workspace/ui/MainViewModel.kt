@@ -317,7 +317,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val settings = AiSettingsStore.load(c)
                 val result = if (directTab != null) {
                     _liveText.value = "Waiting for ${directTab.title}…"
-                    val answer = com.peta.workspace.web.WebAiBridge.ask(directTab.id, text, expectedHost = Uri.parse(directTab.url).host.orEmpty())
+                    val answer = com.peta.workspace.web.WebAiBridge.ask(directTab.id, text, expectedHost = directTab.automationHost)
                     if (answer.startsWith("ERROR")) {
                         InboxStore.add(c, InboxItem(title = "${directTab.title} needs attention", body = answer, kind = "web_ai"))
                         _inbox.value = InboxStore.list(c)
@@ -440,9 +440,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun rememberWebTabLocation(id: String, url: String) {
         val tab = _webTabs.value.firstOrNull { it.id == id } ?: return
-        val original = Uri.parse(tab.url)
         val current = runCatching { Uri.parse(url) }.getOrNull() ?: return
-        if (current.scheme != "https" || !current.host.equals(original.host, true) || current.userInfo != null || current.port != original.port || url.length > 2048) return
+        if (!com.peta.workspace.web.HttpsHostPolicy.allowed(url, tab.automationHost) || url.length > 2048) return
         // Do not persist query strings, fragments, or recognizable auth/credential paths.
         if (Regex("(?i)(token|secret|password|credential|api.?key|login|signin|oauth|callback)").containsMatchIn(current.path.orEmpty())) return
         val cleaned = current.buildUpon().clearQuery().fragment(null).build().toString()
@@ -450,6 +449,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val updated = _webTabs.value.map { if (it.id == id) it.copy(lastUrl = cleaned) else it }
         _webTabs.value = updated
         WebTabStore.save(c, updated)
+    }
+
+    /** Called only after the user confirms the current exact host in the Web tab. */
+    fun approveWebAutomationHost(id: String, confirmedHost: String, currentUrl: String) {
+        val tab = _webTabs.value.firstOrNull { it.id == id && it.chatId == _current.value?.id } ?: return
+        val actual = com.peta.workspace.web.HttpsHostPolicy.host(currentUrl)
+        if (actual == null || actual != confirmedHost || currentUrl.length > 2048) { toast("Site changed or is not a safe HTTPS address; review it again"); return }
+        val current = Uri.parse(currentUrl)
+        val path = current.path.orEmpty()
+        val last = if (Regex("(?i)(token|secret|password|credential|api.?key|login|signin|oauth|callback)").containsMatchIn(path)) null
+            else current.buildUpon().clearQuery().fragment(null).build().toString()
+        val updated = _webTabs.value.map { if (it.id == id) it.copy(approvedHost = actual, lastUrl = last) else it }
+        WebTabStore.save(c, updated)
+        _webTabs.value = updated
+        toast("Automation approved for $actual on this tab")
     }
 
     fun closeWebTab(id: String) {
@@ -665,6 +679,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var hotelJob: Job? = null
     private val _hotelProgress = MutableStateFlow("")
     val hotelProgress: StateFlow<String> = _hotelProgress.asStateFlow()
+    private val _hotelRunningRoom = MutableStateFlow<String?>(null)
+    val hotelRunningRoom: StateFlow<String?> = _hotelRunningRoom.asStateFlow()
 
     data class HotelMemberChoice(val key: String, val name: String, val type: String)
     fun hotelChoices(): List<HotelMemberChoice> {
@@ -732,6 +748,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // Each request is explicitly confirmed by the screen before this function is called.
         try { appendHotel(owner, roomId, com.peta.workspace.hotel.HotelMessage(sender = "You", text = text.trim().take(8000), kind = "user")) }
         catch (_: Exception) { _hotelError.value = "Could not save message; nothing sent."; return false }
+        _hotelRunningRoom.value = roomId
         _hotelBusy.value = true
         hotelJob = viewModelScope.launch {
             var currentName = "participant"
@@ -760,7 +777,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             appendHotel(owner, roomId, com.peta.workspace.hotel.HotelMessage(sender=member.name, text="Open this Web AI tab first. No message sent.", kind="error")); break
                         }
                         dispatched = true
-                        val answer = com.peta.workspace.web.WebAiBridge.ask(tab.id, prompt, com.peta.workspace.agent.AgentSettings.load(c).timeoutSeconds * 1000L, Uri.parse(tab.url).host.orEmpty())
+                        val answer = com.peta.workspace.web.WebAiBridge.ask(tab.id, prompt, com.peta.workspace.agent.AgentSettings.load(c).timeoutSeconds * 1000L, tab.automationHost)
                         if (answer.startsWith("ERROR")) {
                             appendHotel(owner, roomId, com.peta.workspace.hotel.HotelMessage(sender=member.name, text="Web reply unavailable: $answer Check the tab before retrying; a message may already have been sent.", kind="error")); break
                         }
@@ -788,7 +805,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 throw e
             } catch (_: Exception) {
                 try { appendHotel(owner, roomId, com.peta.workspace.hotel.HotelMessage(sender=currentName, text="Request or room storage failed. Check the participant before retrying; a request may have been sent.", kind="error")) } catch (_: Exception) { _hotelError.value = "Room storage failed. Check participant before retrying." }
-            } finally { _hotelProgress.value = ""; _hotelBusy.value = false; hotelJob = null }
+            } finally { _hotelProgress.value = ""; _hotelRunningRoom.value = null; _hotelBusy.value = false; hotelJob = null }
         }
         return true
     }

@@ -9,6 +9,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -30,6 +32,7 @@ fun HotelScreen(vm: MainViewModel) {
     val rooms by vm.hotelRooms.collectAsState()
     val busy by vm.hotelBusy.collectAsState()
     val progress by vm.hotelProgress.collectAsState()
+    val runningRoom by vm.hotelRunningRoom.collectAsState()
     val error by vm.hotelError.collectAsState()
     val chat by vm.current.collectAsState()
     val webTabs by vm.webTabs.collectAsState()
@@ -45,6 +48,8 @@ fun HotelScreen(vm: MainViewModel) {
     var target by remember(room?.id) { mutableStateOf<String?>(null) }
     var targetMenu by remember { mutableStateOf(false) }
     var confirmSend by remember { mutableStateOf(false) }
+    var roomMenu by remember { mutableStateOf(false) }
+    var showMembers by remember { mutableStateOf(false) }
     fun name(key: String) = choices.firstOrNull { it.key == key }?.name ?: "Unavailable · ${key.substringBefore(':')}"
 
     if (editing) HotelRoomDialog(editingRoom, choices, onDismiss = { editing = false }, onSave = { title, members, manager ->
@@ -65,6 +70,20 @@ fun HotelScreen(vm: MainViewModel) {
             confirmButton = { TextButton(enabled = copied.isNotBlank(), onClick = { vm.importHotelReply(room.id, source, copied); importing = false }) { Text("Add to room") } },
             dismissButton = { TextButton(onClick = { importing = false }) { Text("Cancel") } })
     }
+    if (showMembers && room != null) AlertDialog(onDismissRequest = { showMembers = false },
+        title = { Text("Members · ${room.name}") },
+        text = { Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
+            Text("Tap a member to address them. Coordinator is a text role, not an app admin.", fontSize = 12.sp)
+            room.members.forEach { key ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).clickable(enabled = !busy) { target = key; showMembers = false }.padding(8.dp)) {
+                        Text(name(key), fontSize = 14.sp)
+                        Text((if (key.startsWith("web:")) "Web" else "API") + if (key == room.manager) " · Coordinator" else " · Member", fontSize = 11.sp)
+                    }
+                    if (key.startsWith("web:")) TextButton(onClick = { showMembers = false; vm.selectWebTab(key.removePrefix("web:")); vm.selectTab(MainTab.WEB) }) { Text("Open") }
+                }
+            }
+        } }, confirmButton = { TextButton(onClick = { showMembers = false }) { Text("Done") } })
     if (confirmSend && room != null) {
         val targets = if (target == null) room.members else room.members.filter { it == target }
         AlertDialog(onDismissRequest = { confirmSend = false }, title = { Text("Send to ${targets.size} participant(s)?") },
@@ -100,34 +119,49 @@ fun HotelScreen(vm: MainViewModel) {
                 }
             }
         } else {
+            // Compact channel navigation on mobile; all actions remain reachable without a swipe gesture.
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { selectedId = null }) { Text("‹ Rooms") }
+                TextButton(onClick = { selectedId = null }) { Text("‹") }
                 Column(Modifier.weight(1f)) {
-                    Text("# ${room.name}", color = c.text, fontWeight = FontWeight.Bold, maxLines = 1)
-                    Text("${room.members.size} participants${if (room.muted) " · muted" else ""}", color = c.subtext, fontSize = 11.sp)
+                    Text("# ${room.name}", color = c.text, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${room.members.size} members${if (room.muted) " · muted" else ""}", color = c.subtext, fontSize = 11.sp)
                 }
-                TextButton(enabled = !busy, onClick = { editingRoom = room; editing = true }) { Text("Manage") }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(onClick = { vm.muteHotelRoom(room.id) }) { Text(if (room.muted) "Unmute" else "Mute") }
-                TextButton(enabled = !busy, onClick = { importing = true }) { Text("Paste reply") }
-                TextButton(enabled = !busy, onClick = { deleting = true }) { Text("Delete") }
+                TextButton(onClick = { showMembers = true }) { Text("Members") }
                 if (busy) TextButton(onClick = vm::stopHotel) { Text("Stop", color = c.red) }
+                Box {
+                    TextButton(onClick = { roomMenu = true }) { Text("⋮") }
+                    DropdownMenu(expanded = roomMenu, onDismissRequest = { roomMenu = false }) {
+                        DropdownMenuItem(text = { Text("Manage room") }, enabled = !busy, onClick = { roomMenu = false; editingRoom = room; editing = true })
+                        DropdownMenuItem(text = { Text(if (room.muted) "Unmute room" else "Mute room") }, onClick = { roomMenu = false; vm.muteHotelRoom(room.id) })
+                        DropdownMenuItem(text = { Text("Paste reply") }, enabled = !busy, onClick = { roomMenu = false; importing = true })
+                        DropdownMenuItem(text = { Text("Delete room") }, enabled = !busy, onClick = { roomMenu = false; deleting = true })
+                    }
+                }
             }
-            Text("Muted rooms suppress room alerts; no background alerts are implemented. AI coordinator is a conversation role only, not an admin.", color = c.subtext, fontSize = 10.sp)
-            val webMembers = room.members.filter { it.startsWith("web:") }
-            if (webMembers.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-                webMembers.forEach { key -> TextButton(onClick = { vm.selectWebTab(key.removePrefix("web:")); vm.selectTab(MainTab.WEB) }) { Text("Open ${name(key)} ↗", fontSize = 11.sp) } }
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                rooms.forEach { channel ->
+                    Text("# ${channel.name}", color = if (channel.id == room.id) c.text else c.subtext, fontSize = 12.sp,
+                        maxLines = 1, modifier = Modifier.background(if (channel.id == room.id) c.surfaceHigh else c.surface, RoundedCornerShape(9.dp))
+                            .clickable { selectedId = channel.id }.padding(horizontal = 11.dp, vertical = 8.dp))
+                }
+                Text("+", color = c.accent, modifier = Modifier.background(c.surface, RoundedCornerShape(9.dp)).clickable(enabled = !busy) { editingRoom = null; editing = true }.padding(horizontal = 12.dp, vertical = 8.dp))
             }
+            Text("Select Members to address someone or open a web tab. Coordinator has no admin powers.", color = c.subtext, fontSize = 10.sp, modifier = Modifier.padding(vertical = 4.dp))
             if (error != null) Text(error.orEmpty(), color = c.red, fontSize = 12.sp)
-            if (busy) Text(progress.ifBlank { "Starting…" }, color = c.accent, fontSize = 11.sp)
+            if (busy) Text(if (runningRoom == room.id) progress.ifBlank { "Starting…" } else "Another room is running", color = c.accent, fontSize = 11.sp)
             val listState = rememberLazyListState()
             LaunchedEffect(room.messages.size, room.id) { if (room.messages.isNotEmpty()) listState.animateScrollToItem(room.messages.lastIndex) }
             LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 items(room.messages, key = { it.id }) { message ->
-                    Column(Modifier.fillMaxWidth().background(if (message.kind == "user") c.surfaceHigh else c.surface, RoundedCornerShape(12.dp)).padding(11.dp)) {
-                        Text(message.sender + when (message.kind) { "error" -> " · error"; "manual" -> " · user-copied, unverified"; "status" -> " · status"; else -> "" }, color = if (message.kind == "error") c.red else c.accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                        Text(message.text, color = c.text, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp))
+                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.Top) {
+                        val badgeColor = if (message.kind == "error") c.red else if (message.kind == "user") c.accent else c.surfaceHigh
+                        Box(Modifier.size(34.dp).background(badgeColor, CircleShape), contentAlignment = Alignment.Center) {
+                            Text(message.sender.take(1).uppercase().ifBlank { "?" }, color = c.text, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                            Text(message.sender + when (message.kind) { "error" -> " · error"; "manual" -> " · user-copied, unverified"; "status" -> " · status"; else -> "" }, color = if (message.kind == "error") c.red else c.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            SelectionContainer { MarkdownText(message.text, modifier = Modifier.padding(top = 3.dp), fontSize = 14f) }
+                        }
                     }
                 }
             }

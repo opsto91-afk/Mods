@@ -38,7 +38,7 @@ object WebAiCatalog {
         WebAiPreset("qwen", "Qwen", "https://chat.qwen.ai", "Q", 0xFF6B5CE7),
         WebAiPreset("meta", "Meta AI", "https://www.meta.ai", "M", 0xFF0082FB),
         WebAiPreset("arena", "Arena AI", "https://arena.ai", "A", 0xFFB6F09C),
-        WebAiPreset("sarvam", "Sarvam AI", "https://www.sarvam.ai", "S", 0xFFE85D75),
+        WebAiPreset("sarvam", "Sarvam AI", "https://indus.sarvam.ai/", "S", 0xFFE85D75),
         WebAiPreset("venice", "Venice AI", "https://venice.ai/chat", "V", 0xFF8B5CF6),
         WebAiPreset("mistral", "Le Chat", "https://chat.mistral.ai/chat", "M", 0xFFFF7000),
         WebAiPreset("perplexity", "Perplexity", "https://www.perplexity.ai", "P", 0xFF20B8CD),
@@ -95,8 +95,13 @@ data class WebTab(
     val createdAt: Long = System.currentTimeMillis(),
     val pinned: Boolean = false,
     val chatId: String? = null,
-    val lastUrl: String? = null
-)
+    val lastUrl: String? = null,
+    // A single HTTPS hostname explicitly approved for this tab, or its original host.
+    val approvedHost: String? = null
+) {
+    val automationHost: String get() = if (approvedHost == null) HttpsHostPolicy.host(url).orEmpty()
+        else HttpsHostPolicy.host("https://$approvedHost").orEmpty().takeIf { it == approvedHost.lowercase() }.orEmpty()
+}
 
 object WebTabStore {
     private fun file(c: Context) = File(com.peta.workspace.core.PetaPaths.appRoot(c), "web_tabs.json")
@@ -113,7 +118,8 @@ object WebTabStore {
                     o.optString("presetId"), o.optString("title"), o.optString("url"),
                     o.optLong("createdAt"), o.optBoolean("pinned"),
                     if (o.isNull("chatId")) null else o.optString("chatId").ifBlank { null },
-                    if (o.isNull("lastUrl")) null else o.optString("lastUrl").ifBlank { null }
+                    if (o.isNull("lastUrl")) null else o.optString("lastUrl").ifBlank { null },
+                    if (o.isNull("approvedHost")) null else o.optString("approvedHost").ifBlank { null }
                 )
             }
         }.getOrDefault(emptyList())
@@ -123,7 +129,7 @@ object WebTabStore {
         file(c).writeText(JSONArray(tabs.map { t ->
             JSONObject().apply {
                 put("id", t.id); put("presetId", t.presetId); put("title", t.title)
-                put("url", t.url); put("createdAt", t.createdAt); put("pinned", t.pinned); put("chatId", t.chatId ?: JSONObject.NULL); put("lastUrl", t.lastUrl ?: JSONObject.NULL)
+                put("url", t.url); put("createdAt", t.createdAt); put("pinned", t.pinned); put("chatId", t.chatId ?: JSONObject.NULL); put("lastUrl", t.lastUrl ?: JSONObject.NULL); put("approvedHost", t.approvedHost ?: JSONObject.NULL)
             }
         }).toString())
     }

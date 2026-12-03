@@ -164,6 +164,8 @@ object AgentEngine {
                         if (obj?.optBoolean("pending") == true || obj?.optBoolean("needs_user") == true || obj?.optJSONObject("error")?.optString("code") == "needs_user" || listOf("sign in", "needs attention", "not loaded", "rate limit", "captcha", "message box not found", "budget cannot be enforced").any { it in message })
                             return Result(if (obj?.optJSONObject("error")?.optString("code") == "reply_timeout")
                                 "Paused: the worker reply could not be detected in time. Open its tab: the message may have been sent and answered. Do not resend blindly. You can copy the reply back here."
+                            else if (obj?.optJSONObject("error")?.optString("message")?.contains("Site differs from this tab's approved HTTPS host") == true)
+                                "Paused: the site's host differs from this tab's approved host. This attempt did not send a message. Open the Web AI tab → ⋮ → Approve current site, review the exact host, then retry."
                             else "Paused: a worker needs your attention. Open the Web AI tab and check it before retrying; a message may already have been sent. After resolving it, send a new message to continue.", recorded.toList(), openUrl, true)
                     }
                     history.add(AgentTurnItem.ToolResult(tc.id, tc.name, out.take(24_000)))

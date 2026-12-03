@@ -48,7 +48,7 @@ fun WorkerConsole(tab: WebTab, onClose: () -> Unit) {
     var result by remember { mutableStateOf("Run snapshot first, then copy its full ref field.") }
     var running by remember { mutableStateOf(false) }
     val report = remember { mutableStateListOf<String>() }
-    val host = Uri.parse(tab.url).host.orEmpty()
+    val host = tab.automationHost
     val operations = listOf("snapshot", "read_last_reply", "reply_diagnostics", "click", "type", "press", "scroll", "select", "go_to", "back", "wait_for", "ask", "health_check")
     AlertDialog(
         onDismissRequest = onClose,

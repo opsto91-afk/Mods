@@ -117,33 +117,33 @@ object AgentWorkerTools {
         if (matches.size != 1) return result(false, if (matches.isEmpty()) "Worker not found. Call list_web_ais." else "Worker name is ambiguous. Use its ID.")
         val tab = matches.single()
         val value = when (call.name) {
-            "new_chat" -> WebAiBridge.newChat(tab.id, android.net.Uri.parse(tab.url).host.orEmpty())
+            "new_chat" -> WebAiBridge.newChat(tab.id, tab.automationHost)
             "send_to_worker", "send_to_web_ai" -> {
                 val message = call.args.optString("message")
                 if (message.isBlank()) return result(false, "Message is empty.")
-                WebAiBridge.ask(tab.id, message, AgentSettings.load(c).timeoutSeconds * 1000L, android.net.Uri.parse(tab.url).host.orEmpty())
+                WebAiBridge.ask(tab.id, message, AgentSettings.load(c).timeoutSeconds * 1000L, tab.automationHost)
             }
             "switch_tab" -> {
                 if (switchTab == null) return bad("needs_user", "Open this worker manually.")
                 switchTab(tab.id)
                 return JSONObject().put("ok", true).put("data", JSONObject().put("selected", tab.title)).toString()
             }
-            "click", "type", "scroll", "select", "press", "go_to", "back" -> return WebAiBridge.performAction(tab.id, android.net.Uri.parse(tab.url).host.orEmpty(), call.name, call.args)
-            "wait_for" -> return WebAiBridge.waitFor(tab.id, android.net.Uri.parse(tab.url).host.orEmpty(), call.args.optString("text"), call.args.optInt("seconds", 5))
-            "ask" -> WebAiBridge.ask(tab.id, call.args.optString("text"), AgentSettings.load(c).timeoutSeconds * 1000L, android.net.Uri.parse(tab.url).host.orEmpty())
-            "read_last_reply" -> WebAiBridge.readPage(tab.id, android.net.Uri.parse(tab.url).host.orEmpty())
+            "click", "type", "scroll", "select", "press", "go_to", "back" -> return WebAiBridge.performAction(tab.id, tab.automationHost, call.name, call.args)
+            "wait_for" -> return WebAiBridge.waitFor(tab.id, tab.automationHost, call.args.optString("text"), call.args.optInt("seconds", 5))
+            "ask" -> WebAiBridge.ask(tab.id, call.args.optString("text"), AgentSettings.load(c).timeoutSeconds * 1000L, tab.automationHost)
+            "read_last_reply" -> WebAiBridge.readPage(tab.id, tab.automationHost)
             "snapshot" -> {
-                val page = WebAiBridge.scanPage(tab.id, android.net.Uri.parse(tab.url).host.orEmpty())
+                val page = WebAiBridge.scanPage(tab.id, tab.automationHost)
                 return if (page.startsWith("ERROR")) result(false, page)
                 else JSONObject().put("ok", true).put("data", JSONObject(page)).toString()
             }
             "health_check" -> "WARN: " + WebAiBridge.status(tab.id) + "; login, send and attachment are not verified."
             "send_file_to_web_ai" -> {
-                try { WebAiBridge.sendFile(tab.id, withContext(Dispatchers.IO) { AgentFolder.fileUri(c, call.args.getString("path")) }, call.args.optString("message"), AgentSettings.load(c).timeoutSeconds * 1000L, android.net.Uri.parse(tab.url).host.orEmpty()) }
+                try { WebAiBridge.sendFile(tab.id, withContext(Dispatchers.IO) { AgentFolder.fileUri(c, call.args.getString("path")) }, call.args.optString("message"), AgentSettings.load(c).timeoutSeconds * 1000L, tab.automationHost) }
                 catch (e: CancellationException) { throw e } catch (e: Exception) { "ERROR: ${e.message}" }
             }
             "save_web_ai_output" -> {
-                val answer = WebAiBridge.readPage(tab.id, android.net.Uri.parse(tab.url).host.orEmpty())
+                val answer = WebAiBridge.readPage(tab.id, tab.automationHost)
                 if (answer.startsWith("ERROR")) answer else try { "Saved: " + withContext(Dispatchers.IO) { AgentFolder.write(c, call.args.getString("path"), answer.toByteArray(Charsets.UTF_8)) } }
                 catch (e: Exception) { "ERROR: ${e.message}" }
             }

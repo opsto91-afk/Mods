@@ -13,8 +13,8 @@ android {
         applicationId = "com.peta.workspace"
         minSdk = 28
         targetSdk = 35
-        versionCode = 11
-        versionName = "2.0.0"
+        versionCode = 12
+        versionName = "2.0.1"
         ndk { abiFilters += "arm64-v8a" }
         externalNativeBuild {
             cmake {
