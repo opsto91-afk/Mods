@@ -263,6 +263,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (_busy.value) return
         val directTab = chat.directWebTabId?.let { id -> _webTabs.value.firstOrNull { it.id == id && (it.chatId == null || it.chatId == chat.id) } }
         if (chat.directWebTabId != null && directTab == null) { toast("Web AI tab not found — choose another tab"); return }
+        if (chat.agentMode && _attachments.value.isNotEmpty()) { toast("Agent file uploads are not available in Phase 1"); return }
         if (directTab != null && _attachments.value.isNotEmpty()) { toast("Direct Web AI chat supports text only; upload files in the Web AI tab") ; return }
         if (directTab != null && text.isBlank()) return
         val research = _researchMode.value
