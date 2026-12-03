@@ -15,6 +15,11 @@ object PageReaderEngine {
             if (/password|passcode|secret|credential|api.?key|token|sk-[a-z0-9]{8,}/i.test(s)) return '[sensitive]';
             return s.slice(0,80);
           }
+          function identity(e) {
+            var editor=e.matches('input,textarea,[contenteditable="true"]');
+            return [e.tagName, e.getAttribute('role') || '', e.getAttribute('type') || '',
+              e.getAttribute('aria-label') || e.getAttribute('placeholder') || e.getAttribute('title') || (editor ? '' : e.innerText || '')].join('|');
+          }
           function scan(root, dx, dy, depth) {
             if (!root || depth > 5 || out.length >= max) return;
             var all = root.querySelectorAll('*');
@@ -38,7 +43,7 @@ object PageReaderEngine {
               var region=(y < innerHeight/3 ? 'top' : y < 2*innerHeight/3 ? 'middle' : 'bottom') + '-' + (x < innerWidth/3 ? 'left' : x < 2*innerWidth/3 ? 'center' : 'right');
               var id=window.__petaIds.get(e);
               if (!id) { id=++window.__petaCounter; window.__petaIds.set(e,id); }
-              refs.set(String(id), {el:e, dx:dx, dy:dy});
+              refs.set(String(id), {el:e, dx:dx, dy:dy, identity:identity(e)});
               out.push({id:id, role: (!interactive && scroller) ? 'scroll_area' : (e.getAttribute('role') || e.tagName.toLowerCase()), label:label, disabled:!!e.disabled || e.getAttribute('aria-disabled')==='true', checked:e.getAttribute('aria-checked') || (e.checked ? 'true' : ''), expanded:e.getAttribute('aria-expanded')||'', x:x,y:y,w:w,h:h,region:region,offscreen:y+h<0 || y>innerHeight || x+w<0 || x>innerWidth});
             }
           }
@@ -69,6 +74,12 @@ object PageReaderEngine {
           var needsRef = ['prepare_click','type','select'].indexOf(action)>=0 || (action==='scroll' && a.target && a.target!=='page');
           if (action==='scroll' && a.target && a.target!=='page') { entry=window.__petaSnapshotRefs && window.__petaSnapshotRefs.get(String(a.target)); e=entry && entry.el; }
           if (needsRef && (!e || !e.isConnected)) return fail('ref_not_found','Call snapshot again.');
+          if (e && entry) {
+            var editor=e.matches('input,textarea,[contenteditable="true"]');
+            var identity=[e.tagName, e.getAttribute('role') || '', e.getAttribute('type') || '',
+              e.getAttribute('aria-label') || e.getAttribute('placeholder') || e.getAttribute('title') || (editor ? '' : e.innerText || '')].join('|');
+            if (identity !== entry.identity) return fail('ref_not_found','Target changed since snapshot. Take a new snapshot.');
+          }
           if (e) {
             var style=getComputedStyle(e), rect=e.getBoundingClientRect();
             if (!rect.width || !rect.height || style.visibility==='hidden' || style.display==='none' || style.opacity==='0') return fail('not_visible','Element is not visible.');
@@ -88,6 +99,16 @@ object PageReaderEngine {
             e.scrollIntoView({block:'center',inline:'center'});
             var r=e.getBoundingClientRect();
             if (r.left<0 || r.top<0 || r.right>innerWidth || r.bottom>innerHeight) return fail('not_visible','Element remains outside the viewport.');
+            // Never tap through a blocking overlay. For open shadow DOM, inspect the local root too.
+            var cx=r.left+r.width/2, cy=r.top+r.height/2, root=e.getRootNode();
+            if (typeof document.elementFromPoint === 'function') {
+              var hit=document.elementFromPoint(cx,cy);
+              if (!hit || (root === document && hit !== e && !e.contains(hit)) || (root !== document && hit !== root.host && hit !== e && !e.contains(hit))) return fail('not_clickable','Target is covered; take a fresh snapshot.');
+              if (root !== document && typeof root.elementFromPoint === 'function') {
+                var innerHit=root.elementFromPoint(cx,cy);
+                if (!innerHit || (innerHit !== e && !e.contains(innerHit))) return fail('not_clickable','Target is covered inside shadow root.');
+              }
+            }
             return success({x:r.left+r.width/2,y:r.top+r.height/2,width:innerWidth,height:innerHeight});
           }
           if (action==='prepare_key') {

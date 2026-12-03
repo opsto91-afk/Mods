@@ -65,11 +65,15 @@ object WebAiBridge {
           var login = !!document.querySelector('input[type=password]') || /\/(sign[_-]?in|login)([/?#]|${'$'})/.test(url);
           var blocked = /captcha|verify you are human|rate limit|usage limit|message limit|too many requests/i.test(body);
           var selector = '.ds-message .ds-markdown, [data-message-author-role="assistant"], [data-message-role="assistant"], [data-role="assistant"], [data-testid="assistant-message"], model-response, .model-response-text, [class*="assistant-message"], .font-claude-response';
+          // Venice Agent and Classic: user bubbles can also be .assistant-content,
+          // so require the .assistant ancestor; never infer replies from generic prose.
+          if (location.hostname.toLowerCase() === 'venice.ai') selector += ', .assistant .prose';
           var nodes = Array.from(document.querySelectorAll(selector)).filter(function(e){
             return !e.closest('.ds-think-content, [data-testid="user-message"], [data-role="user"]') && !e.querySelector(selector);
           });
           var answers = nodes.map(function(e){return (e.innerText || '').trim();}).filter(Boolean);
           var stop = !!document.querySelector('button[aria-label*="stop" i], button[data-testid*="stop" i], [role="button"][aria-label*="stop" i], [data-is-streaming="true"]');
+          if (location.hostname.toLowerCase() === 'venice.ai') stop = stop || !!document.querySelector('.assistant [aria-busy="true"], [class*="chakra-spinner"], .assistant-content [class*="loading"], .assistant-content [class*="thinking"]');
           return JSON.stringify({login:login, blocked:blocked, stop:stop, ready:!!document.querySelector('textarea:not([disabled]), [contenteditable="true"]'), answers:answers});
         })()
     """.trimIndent()
@@ -330,7 +334,9 @@ object WebAiBridge {
                 val previous = lastSend[tabId]
                 if (previous != null && previous.first == digest && android.os.SystemClock.elapsedRealtime() - previous.second < 10_000)
                     return@withLock "ERROR: Duplicate request suppressed; check the worker tab before retrying."
-                val before = snapshot(eval(view, snapshotJs))
+                val beforeRaw = eval(view, guardHost(snapshotJs, expectedHost))
+                if (decode(beforeRaw) == "ORIGIN_CHANGED") return@withLock "ERROR: Worker has navigated away from its approved HTTPS host."
+                val before = snapshot(beforeRaw)
                 problem(before)?.let { return@withLock it }
                 when (decode(eval(view, guardHost(insertJs(prompt), expectedHost)))) {
                     "ORIGIN_CHANGED" -> return@withLock "ERROR: Worker has navigated away from its approved HTTPS host."
@@ -352,7 +358,9 @@ object WebAiBridge {
                 while (System.currentTimeMillis() < deadline) {
                     delay(1000)
                     if (views[tabId] !== view) return@withLock "ERROR: Web AI tab was closed."
-                    val state = snapshot(eval(view, snapshotJs))
+                    val stateRaw = eval(view, guardHost(snapshotJs, expectedHost))
+                    if (decode(stateRaw) == "ORIGIN_CHANGED") return@withLock "ERROR: Worker navigated away after send; check the tab before retrying."
+                    val state = snapshot(stateRaw)
                     problem(state)?.let { return@withLock it }
                     val answer = state.answers.lastOrNull().orEmpty()
                     val changed = answer.isNotBlank() && (state.answers.size > before.answers.size || answer != before.answers.lastOrNull().orEmpty())

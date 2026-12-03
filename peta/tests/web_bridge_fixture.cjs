@@ -74,3 +74,24 @@ const s2 = JSON.parse(page.window.eval(reader));
 const deleteRef = s2.elements.find(e => e.label === 'Delete conversation').id;
 assert.equal(act(page.window, 'prepare_click', {ref:deleteRef}).error.code, 'needs_user');
 console.log('Safety fixtures passed: preserve draft and block labeled destructive page controls.');
+// Venice's user bubbles also have .assistant-content. Only .assistant .prose is a reply.
+const venice = new JSDOM(`<body><div class="assistant-content"><div class="prose">User's prompt</div></div><div class="assistant"><div class="assistant-content"><div class="prose">Doing well and ready to work.</div></div></div><textarea></textarea></body>`, {url:'https://venice.ai/chat/agent/example',runScripts:'outside-only'});
+Object.defineProperty(venice.window.HTMLElement.prototype,'innerText',{get(){ return this.textContent; }});
+assert.deepEqual(JSON.parse(venice.window.eval(snapshot)).answers,['Doing well and ready to work.']);
+venice.window.document.querySelector('.assistant').setAttribute('aria-busy','true');
+// aria-busy is checked on descendants; a streaming child should also prevent completion.
+venice.window.document.querySelector('.assistant .prose').setAttribute('aria-busy','true');
+assert.equal(JSON.parse(venice.window.eval(snapshot)).stop,true);
+const otherSite = new JSDOM('<body><div class="assistant"><div class="prose">Not a verified assistant marker</div></div></body>', {url:'https://example.com/',runScripts:'outside-only'});
+Object.defineProperty(otherSite.window.HTMLElement.prototype,'innerText',{get(){ return this.textContent; }});
+assert.deepEqual(JSON.parse(otherSite.window.eval(snapshot)).answers,[]);
+const guardedButton = page.window.document.createElement('button'); guardedButton.setAttribute('aria-label','Next'); page.window.document.body.append(guardedButton);
+let guardedScan = JSON.parse(page.window.eval(reader)); let guardedRef = guardedScan.elements.find(e => e.label === 'Next' && e.role === 'button').id;
+// Shadow DOM also has Next; select the new light-DOM button by using a unique label.
+guardedButton.setAttribute('aria-label','Safe action'); guardedScan = JSON.parse(page.window.eval(reader)); guardedRef = guardedScan.elements.find(e => e.label === 'Safe action').id;
+guardedButton.setAttribute('aria-label','Delete account');
+assert.equal(act(page.window,'prepare_click',{ref:guardedRef}).error.code,'ref_not_found');
+guardedButton.setAttribute('aria-label','Safe action'); guardedScan = JSON.parse(page.window.eval(reader)); guardedRef = guardedScan.elements.find(e => e.label === 'Safe action').id;
+page.window.document.elementFromPoint = () => page.window.document.body;
+assert.equal(act(page.window,'prepare_click',{ref:guardedRef}).error.code,'not_clickable');
+console.log('Venice host-scoped reply and target identity/overlay safety fixtures passed.');

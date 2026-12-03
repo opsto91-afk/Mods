@@ -162,7 +162,9 @@ object AgentEngine {
                         if (tokensUsed >= config.tokenBudget) return Result("Stopped: token budget reached ($tokensUsed / ${config.tokenBudget}).", recorded.toList(), openUrl, true)
                         val message = obj?.optString("error").orEmpty().lowercase()
                         if (obj?.optBoolean("pending") == true || obj?.optBoolean("needs_user") == true || obj?.optJSONObject("error")?.optString("code") == "needs_user" || listOf("sign in", "needs attention", "not loaded", "rate limit", "captcha", "message box not found", "budget cannot be enforced").any { it in message })
-                            return Result("Paused: a worker needs your attention. Open the Web AI tab and check it before retrying; a message may already have been sent. After resolving it, send a new message to continue.", recorded.toList(), openUrl, true)
+                            return Result(if (obj?.optJSONObject("error")?.optString("code") == "reply_timeout")
+                                "Paused: the worker reply could not be detected in time. Open its tab: the message may have been sent and answered. Do not resend blindly. You can copy the reply back here."
+                            else "Paused: a worker needs your attention. Open the Web AI tab and check it before retrying; a message may already have been sent. After resolving it, send a new message to continue.", recorded.toList(), openUrl, true)
                     }
                     history.add(AgentTurnItem.ToolResult(tc.id, tc.name, out.take(24_000)))
                 }

@@ -49,7 +49,7 @@ fun WorkerConsole(tab: WebTab, onClose: () -> Unit) {
     var running by remember { mutableStateOf(false) }
     val report = remember { mutableStateListOf<String>() }
     val host = Uri.parse(tab.url).host.orEmpty()
-    val operations = listOf("snapshot", "click", "type", "press", "scroll", "select", "go_to", "back", "wait_for", "ask", "health_check")
+    val operations = listOf("snapshot", "read_last_reply", "click", "type", "press", "scroll", "select", "go_to", "back", "wait_for", "ask", "health_check")
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text("Worker test · ${tab.title}", fontSize = 18.sp) },
@@ -80,6 +80,7 @@ fun WorkerConsole(tab: WebTab, onClose: () -> Unit) {
                         val raw = when (op) {
                             "snapshot" -> WebAiBridge.scanPage(tab.id, host)
                             "health_check" -> WebAiBridge.status(tab.id)
+                            "read_last_reply" -> WebAiBridge.readPage(tab.id, host)
                             "ask" -> WebAiBridge.ask(tab.id, value, expectedHost = host)
                             "wait_for" -> WebAiBridge.waitFor(tab.id, host, value, 5)
                             else -> WebAiBridge.performAction(tab.id, host, op, args)
