@@ -73,9 +73,11 @@ data class ToolActivity(
     val output: String = "",
     val running: Boolean = false,
     val error: Boolean = false,
-    val durationMs: Long = 0
+    val durationMs: Long = 0,
+    val step: Int = 0
 ) {
     fun toJson() = JSONObject().apply {
+        put("step", step)
         put("id", id); put("name", name); put("summary", summary)
         put("output", output.take(8000)); put("error", error); put("durationMs", durationMs)
     }
@@ -83,7 +85,7 @@ data class ToolActivity(
         fun fromJson(o: JSONObject) = ToolActivity(
             o.optString("id", UUID.randomUUID().toString()), o.optString("name"),
             o.optString("summary"), o.optString("output"), false,
-            o.optBoolean("error"), o.optLong("durationMs")
+            o.optBoolean("error"), o.optLong("durationMs"), o.optInt("step")
         )
     }
 }
@@ -96,6 +98,7 @@ data class Chat(
     val webPresetId: String? = null,
     val webTabId: String? = null,
     val directWebTabId: String? = null,
+    val agentMode: Boolean = false,
     val mode: ChatMode = ChatMode.API,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
@@ -106,6 +109,7 @@ data class Chat(
         put("modelId", modelId); put("webPresetId", webPresetId ?: JSONObject.NULL)
         put("webTabId", webTabId ?: JSONObject.NULL)
         put("directWebTabId", directWebTabId ?: JSONObject.NULL)
+        put("agentMode", agentMode)
         put("mode", mode.name); put("createdAt", createdAt); put("updatedAt", updatedAt)
         put("messages", JSONArray(messages.map { it.toJson() }))
     }
@@ -120,6 +124,7 @@ data class Chat(
                 webPresetId = if (o.has("webPresetId") && !o.isNull("webPresetId")) o.optString("webPresetId") else null,
                 webTabId = if (o.has("webTabId") && !o.isNull("webTabId")) o.optString("webTabId") else null,
                 directWebTabId = if (o.has("directWebTabId") && !o.isNull("directWebTabId")) o.optString("directWebTabId") else null,
+                agentMode = o.optBoolean("agentMode", false),
                 mode = runCatching { ChatMode.valueOf(o.optString("mode", "API")) }.getOrDefault(ChatMode.API),
                 createdAt = o.optLong("createdAt"), updatedAt = o.optLong("updatedAt"),
                 messages = if (arr == null) emptyList() else List(arr.length()) { Message.fromJson(arr.getJSONObject(it)) }

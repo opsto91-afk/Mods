@@ -161,6 +161,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _chats.value = chats
             _current.value = chats.first()
         }
+        loadDraft(_current.value?.id)
     }
 
     fun refreshAll() {
@@ -201,13 +202,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun newChat(mode: ChatMode = ChatMode.API, projectId: String? = null) {
         val chat = ChatStore.newChat(c, mode = mode, modelId = _aiSettings.value.model, projectId = projectId)
         _current.value = chat
+        loadDraft(chat.id)
         _activeWebTab.value = null
         _chats.value = ChatStore.list(c)
         selectTab(MainTab.CHAT)
     }
 
     fun openChat(id: String) {
-        ChatStore.get(c, id)?.let { _current.value = it }
+        ChatStore.get(c, id)?.let { _current.value = it; loadDraft(it.id) }
         _activeWebTab.value = _webTabs.value.firstOrNull { it.chatId == id }?.id
         selectTab(MainTab.CHAT)
     }
@@ -216,7 +218,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         ChatStore.delete(c, id)
         _chats.value = ChatStore.list(c)
         if (_current.value?.id == id) _current.value = _chats.value.firstOrNull()
-        if (_current.value == null) newChat()
+        draftPrefs().edit().remove(id).apply()
+        if (_current.value == null) newChat() else loadDraft(_current.value?.id)
     }
 
     fun renameChat(id: String, title: String) {
@@ -226,7 +229,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         refreshSaved()
     }
 
-    fun setDraft(s: String) { _draft.value = s }
+    private fun draftPrefs() = c.getSharedPreferences("chat_drafts", android.content.Context.MODE_PRIVATE)
+    private fun loadDraft(id: String?) { _draft.value = if (id == null) "" else draftPrefs().getString(id, "").orEmpty() }
+    fun setDraft(s: String) {
+        _draft.value = s
+        _current.value?.id?.let { id -> draftPrefs().edit().putString(id, s).apply() }
+    }
 
     fun addAttachments(uris: List<Uri>) {
         viewModelScope.launch(Dispatchers.IO) {
@@ -266,7 +274,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         )
         _current.value = persist(base)
         _chats.value = ChatStore.list(c)
-        _draft.value = ""
+        setDraft("")
         _attachments.value = emptyList()
         val fileContext = atts.joinToString("\n") { a ->
             val isText = a.mimeType.startsWith("text") || a.name.matches(Regex(".*\\.(txt|md|json|kt|java|py|cpp|c|h|js|ts|xml|yaml|yml|sh|gradle)$", RegexOption.IGNORE_CASE))
@@ -308,7 +316,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             return try { withTimeoutOrNull(120_000) { response.await() } ?: false }
                             finally { _approval.value = null; approvalResult = null }
                         }
-                    })
+                    }, agentMode = chat.agentMode)
                 }
                 val assistant = Message(role = Role.ASSISTANT, text = result.text, toolCalls = result.tools,
                     modelTag = directTab?.let { "${it.title} · Web" } ?: "${settings.preset.name} · ${settings.model}",
@@ -346,7 +354,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val idx = chat.messages.indexOfLast { it.id == lastUser.id }
         val trimmed = chat.messages.take(idx)
         _current.value = persist(chat.copy(messages = trimmed))
-        _draft.value = lastUser.text
+        setDraft(lastUser.text)
         send()
     }
 
@@ -419,7 +427,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun sendWebPageToAgent(title: String, url: String, text: String) {
         val chat = _current.value ?: ChatStore.newChat(c).also { _current.value = it }
         val prompt = "Web AI page: $title\nURL: $url\n\nContent:\n${text.take(14_000)}\n\nSummarize this and tell me the useful result."
-        _draft.value = prompt
+        setDraft(prompt)
         selectTab(MainTab.CHAT)
         toast("Page added to chat")
     }
@@ -584,9 +592,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setDirectWebTab(tabId: String?) {
         val chat = _current.value ?: return
         if (tabId != null && _webTabs.value.none { it.id == tabId && (it.chatId == null || it.chatId == chat.id) }) return
-        _current.value = persist(chat.copy(directWebTabId = tabId))
+        _current.value = persist(chat.copy(directWebTabId = tabId, agentMode = false))
         if (tabId != null) _researchMode.value = "Chat"
         toast(if (tabId == null) "API chat" else "Direct Web AI chat")
+    }
+
+    fun setAgentMode(enabled: Boolean) {
+        val chat = _current.value ?: return
+        _current.value = persist(chat.copy(agentMode = enabled, directWebTabId = null))
+        toast(if (enabled) "Agent mode" else "API chat")
     }
 
     // ---------- Saved ----------

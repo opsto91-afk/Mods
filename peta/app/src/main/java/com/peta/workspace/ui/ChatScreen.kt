@@ -178,7 +178,7 @@ fun ChatScreen(vm: MainViewModel, onOpenDrawer: () -> Unit) {
                     Box(Modifier.size(6.dp).background(if (busy) c.green else c.subtext, CircleShape))
                     Spacer(Modifier.width(5.dp))
                     Text(
-                        if (busy) "Working" else chat?.directWebTabId?.let { id -> webTabs.firstOrNull { it.id == id }?.title?.plus(" · Web") } ?: "${settings.preset.name} · ${settings.model}",
+                        if (busy) "Working" else if (chat?.agentMode == true) "Agent mode · ${settings.model}" else chat?.directWebTabId?.let { id -> webTabs.firstOrNull { it.id == id }?.title?.plus(" · Web") } ?: "${settings.preset.name} · ${settings.model}",
                         color = c.subtext, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -219,9 +219,14 @@ fun ChatScreen(vm: MainViewModel, onOpenDrawer: () -> Unit) {
                     modifier = Modifier.background(c.surface)
                 ) {
                     DropdownMenuItem(
+                        text = { Text("Agent mode", color = c.text) },
+                        onClick = { vm.setAgentMode(true); showWebMenu = false },
+                        trailingIcon = { if (chat?.agentMode == true) Icon(Icons.Filled.Check, null, tint = c.accent) }
+                    )
+                    DropdownMenuItem(
                         text = { Text("API chat", color = c.text) },
                         onClick = { vm.setDirectWebTab(null); showWebMenu = false },
-                        trailingIcon = { if (chat?.directWebTabId == null) Icon(Icons.Filled.Check, null, tint = c.accent) }
+                        trailingIcon = { if (chat?.directWebTabId == null && chat?.agentMode != true) Icon(Icons.Filled.Check, null, tint = c.accent) }
                     )
                     webTabs.filter { it.chatId == chat?.id || it.chatId == null }.forEach { t ->
                         DropdownMenuItem(
@@ -480,7 +485,7 @@ private fun ToolTimeline(tools: List<ToolActivity>) {
                 tools.forEach { t ->
                     Column(Modifier.padding(vertical = 3.dp)) {
                         Text(
-                            "${if (t.running) "…" else if (t.error) "✕" else "✓"} ${t.name} — ${t.summary}",
+                            "${if (t.step > 0) "Step ${t.step} · " else ""}${if (t.running) "…" else if (t.error) "✕" else "✓"} ${t.summary}",
                             color = if (t.error) c.red else c.text, fontSize = 11.5.sp
                         )
                         if (expanded && t.output.isNotBlank()) {

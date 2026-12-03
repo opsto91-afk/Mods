@@ -105,8 +105,11 @@ fun WebAiScreen(vm: MainViewModel, onOpenDrawer: () -> Unit, visible: Boolean, m
     var renameText by remember { mutableStateOf("") }
     var menuFor by remember { mutableStateOf<WebTab?>(null) }
     val holders = remember { mutableStateMapOf<String, WebViewHolder>() }
+    val visited = remember { mutableStateMapOf<String, Boolean>() }
+    LaunchedEffect(visible, active?.id) { if (visible && active != null) visited[active.id] = true }
     DisposableEffect(allTabs) {
         val ids = allTabs.map { it.id }.toSet()
+        visited.keys.toList().filter { it !in ids }.forEach { visited.remove(it) }
         holders.keys.toList().filter { it !in ids }.forEach { id ->
             holders.remove(id)?.let { WebAiBridge.unregister(id, it.webView); it.webView.destroy() }
         }
@@ -211,7 +214,7 @@ fun WebAiScreen(vm: MainViewModel, onOpenDrawer: () -> Unit, visible: Boolean, m
         }
         // All opened views stay attached; only the selected tab is visible and handles Back.
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            allTabs.sortedBy { it.id == active?.id }.forEach { item ->
+            allTabs.filter { visited[it.id] == true }.sortedBy { it.id == active?.id }.forEach { item ->
                 val shown = active?.id == item.id && visible
                 key(item.id) { WebSessionView(vm, item, holders, shown, Modifier.fillMaxSize().alpha(if (shown) 1f else 0f)) }
             }

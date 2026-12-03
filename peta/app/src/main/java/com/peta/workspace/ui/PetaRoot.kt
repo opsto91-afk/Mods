@@ -81,6 +81,7 @@ fun PetaRoot(vm: MainViewModel) {
     val chats by vm.chats.collectAsState()
     val inbox by vm.inbox.collectAsState()
     val approval by vm.approval.collectAsState()
+    val busy by vm.busy.collectAsState()
     val navHistory by vm.navHistory.collectAsState()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -178,6 +179,11 @@ fun PetaRoot(vm: MainViewModel) {
                                 MainTab.WEB -> Box(Modifier.fillMaxSize())
                             }
                         }
+                    }
+                }
+                if (busy && tab != MainTab.CHAT) {
+                    androidx.compose.material3.FilledTonalButton(onClick = { vm.stop() }, modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp)) {
+                        Text("Stop")
                     }
                 }
             }

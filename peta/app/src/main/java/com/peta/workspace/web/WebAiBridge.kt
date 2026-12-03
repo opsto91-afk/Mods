@@ -47,7 +47,7 @@ object WebAiBridge {
           });
           var answers = nodes.map(function(e){return (e.innerText || '').trim();}).filter(Boolean);
           var stop = !!document.querySelector('button[aria-label*="stop" i], button[data-testid*="stop" i], [role="button"][aria-label*="stop" i]');
-          return JSON.stringify({login:login, blocked:blocked, stop:stop, answers:answers});
+          return JSON.stringify({login:login, blocked:blocked, stop:stop, ready:!!document.querySelector('textarea:not([disabled]), [contenteditable="true"]'), answers:answers});
         })()
     """.trimIndent()
 
@@ -83,17 +83,44 @@ object WebAiBridge {
         })()
     """.trimIndent()
 
-    private data class Snapshot(val login: Boolean, val blocked: Boolean, val stop: Boolean, val answers: List<String>)
+    private data class Snapshot(val login: Boolean, val blocked: Boolean, val stop: Boolean, val ready: Boolean, val answers: List<String>)
     private fun snapshot(raw: String): Snapshot {
         val json = JSONObject(JSONArray("[$raw]").getString(0))
         val a = json.optJSONArray("answers") ?: JSONArray()
-        return Snapshot(json.optBoolean("login"), json.optBoolean("blocked"), json.optBoolean("stop"), List(a.length()) { a.optString(it) })
+        return Snapshot(json.optBoolean("login"), json.optBoolean("blocked"), json.optBoolean("stop"), json.optBoolean("ready"), List(a.length()) { a.optString(it) })
     }
     private fun decode(raw: String): String = JSONArray("[$raw]").optString(0)
     private fun problem(s: Snapshot): String? = when {
         s.login -> "ERROR: Sign in to this Web AI tab first."
         s.blocked -> "ERROR: Web AI needs attention (captcha or usage limit). Open the tab or switch provider."
         else -> null
+    }
+
+    suspend fun status(tabId: String): String {
+        val view = views[tabId] ?: return "not loaded"
+        return try {
+            val state = snapshot(eval(view, snapshotJs))
+            when { state.login -> "login required"; state.blocked -> "blocked or limited"; state.ready -> "input available (login not verified)"; else -> "not ready" }
+        } catch (e: kotlinx.coroutines.TimeoutCancellationException) { "not responding" }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) { "unavailable" }
+    }
+
+    suspend fun newChat(tabId: String): String {
+        val view = views[tabId] ?: return "ERROR: Worker not loaded."
+        return locks.getOrPut(tabId) { Mutex() }.withLock {
+            try {
+                val state = snapshot(eval(view, snapshotJs))
+                problem(state)?.let { return@withLock it }
+                val result = decode(eval(view, """(function(){
+                    var b = document.querySelector('button[aria-label*="new chat" i], a[aria-label*="new chat" i], [data-testid="new-chat-button"]');
+                    if (!b) return 'NOT_FOUND'; b.click(); return 'STARTED';
+                })()"""))
+                if (result == "STARTED") "New chat requested; check page readiness before sending." else "ERROR: New chat control not found. Open a new chat manually."
+            } catch (e: kotlinx.coroutines.TimeoutCancellationException) { "ERROR: Worker not responding." }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { "ERROR: New chat failed." }
+        }
     }
 
     suspend fun readPage(tabId: String): String {
@@ -105,7 +132,7 @@ object WebAiBridge {
         catch (e: Exception) { "ERROR: Could not read Web AI: ${e.message}" }
     }
 
-    suspend fun ask(tabId: String, prompt: String, timeoutMs: Long = 120_000): String {
+    suspend fun ask(tabId: String, prompt: String, timeoutMs: Long = 90_000): String {
         val lock = locks.getOrPut(tabId) { Mutex() }
         return lock.withLock {
             val view = views[tabId] ?: return@withLock "ERROR: Web AI tab is not loaded. Open it first."
