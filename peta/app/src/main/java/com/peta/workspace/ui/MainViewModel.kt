@@ -59,6 +59,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _navHistory = MutableStateFlow<List<MainTab>>(emptyList())
     val navHistory: StateFlow<List<MainTab>> = _navHistory.asStateFlow()
+    private val _settingsStart = MutableStateFlow("home")
+    val settingsStart: StateFlow<String> = _settingsStart.asStateFlow()
+    fun openAgentSettings() {
+        selectTab(MainTab.SETTINGS)
+        _settingsStart.value = "agent"
+    }
     fun goBack() {
         val previous = _navHistory.value.lastOrNull() ?: return
         _navHistory.value = _navHistory.value.dropLast(1)
@@ -184,7 +190,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             MainTab.INBOX -> { _inbox.value = InboxStore.list(c); InboxStore.list(c).filter { !it.read }.forEach { InboxStore.markRead(c, it.id) } }
             MainTab.TOOLS -> refreshFiles()
             MainTab.SAVED -> refreshSaved()
-            MainTab.SETTINGS -> _aiSettings.value = AiSettingsStore.load(c)
+            MainTab.SETTINGS -> { _settingsStart.value = "home"; _aiSettings.value = AiSettingsStore.load(c) }
         }
     }
 
@@ -601,6 +607,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setDirectWebTab(tabId: String?) {
+        if (_busy.value) return
         val chat = _current.value ?: return
         if (tabId != null && _webTabs.value.none { it.id == tabId && (it.chatId == null || it.chatId == chat.id) }) return
         _current.value = persist(chat.copy(directWebTabId = tabId, agentMode = false))
@@ -609,6 +616,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setAgentMode(enabled: Boolean) {
+        if (_busy.value) return
         val chat = _current.value ?: return
         _current.value = persist(chat.copy(agentMode = enabled, directWebTabId = null))
         toast(if (enabled) "Agent mode" else "API chat")

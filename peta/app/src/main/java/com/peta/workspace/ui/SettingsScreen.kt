@@ -86,7 +86,9 @@ import com.peta.workspace.ui.theme.LocalPetaColors
 @Composable
 fun SettingsScreen(vm: MainViewModel) {
     val c = LocalPetaColors.current
-    var section by remember { mutableStateOf("home") }
+    val start by vm.settingsStart.collectAsState()
+    var section by remember { mutableStateOf(start) }
+    LaunchedEffect(start) { section = start }
     BackHandler(enabled = section != "home") { section = "home" }
 
     when (section) {
@@ -94,6 +96,7 @@ fun SettingsScreen(vm: MainViewModel) {
         "models" -> LocalModelsPane(vm, onBack = { section = "home" })
         "connectors" -> ConnectorsPane(vm, onBack = { section = "home" })
         "general" -> GeneralSettings(vm, onBack = { section = "home" })
+        "agent" -> AgentSettingsPane(onBack = { section = "home" }, onWorkspace = { section = "general" })
         else -> SettingsHome(vm, onOpen = { section = it })
     }
 }
@@ -117,6 +120,7 @@ private fun SettingsHome(vm: MainViewModel, onOpen: (String) -> Unit) {
             SettingRow("AI providers", "${settings.preset.name} · ${settings.model}") { onOpen("providers") }
         }
         item { SettingRow("Local models", "Download, import and load GGUF") { onOpen("models") } }
+        item { SettingRow("Agent controls", "Steps, token budget, permissions and timeout") { onOpen("agent") } }
         item { SectionTitle("Connections") }
         item { SettingRow("Connectors", "Gmail, GitHub, Notion, Canva and more") { onOpen("connectors") } }
         item { SettingRow("Web AI logins", "Open Web AI tabs to sign in") { vm.selectTab(MainTab.WEB) } }
@@ -124,7 +128,7 @@ private fun SettingsHome(vm: MainViewModel, onOpen: (String) -> Unit) {
         item { SettingRow("General", "Theme, behavior, workspace, privacy") { onOpen("general") } }
         item {
             Spacer(Modifier.height(12.dp))
-            Text("TSRK 1.4.0", color = c.subtext, fontSize = 11.sp)
+            Text("TSRK 1.5.0", color = c.subtext, fontSize = 11.sp)
         }
     }
 }
@@ -698,6 +702,45 @@ private fun ConnectorDetail(
 }
 
 @Composable
+private fun AgentSettingsPane(onBack: () -> Unit, onWorkspace: () -> Unit) {
+    val c = LocalPetaColors.current
+    LazyColumn(Modifier.fillMaxSize().background(c.bg), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { TextButton(onClick = onBack) { Text("‹ Settings", color = c.accent) }; Text("Agent controls", color = c.text, fontSize = 24.sp, fontWeight = FontWeight.Bold) }
+        item { Text("These settings apply to Agent Mode. Worker logins and upload completion still need your attention.", color = c.subtext, fontSize = 12.sp) }
+        item { AgentControls() }
+        item { SettingRow("Workspace folder", "Choose the folder the agent may access") { onWorkspace() } }
+    }
+}
+
+@Composable
+private fun AgentControls() {
+    val c = LocalPetaColors.current
+    val context = LocalContext.current
+    var agentConfig by remember { mutableStateOf(com.peta.workspace.agent.AgentSettings.load(context)) }
+    fun updateAgent(next: com.peta.workspace.agent.AgentConfig) { agentConfig = next; com.peta.workspace.agent.AgentSettings.save(context, next) }
+    CardBlock {
+        FieldLabel("Agent step limit: ${if (agentConfig.maxSteps == 0) "Unlimited" else agentConfig.maxSteps}")
+        Row(Modifier.horizontalScroll(rememberScrollState())) {
+            listOf(10, 50, 100, 1000, 0).forEach { n -> TextButton(onClick = { updateAgent(agentConfig.copy(maxSteps = n)) }) { Text(if (n == 0) "Unlimited" else "$n", color = if (agentConfig.maxSteps == n) c.accent else c.subtext) } }
+        }
+        FieldLabel("Token budget: ${agentConfig.tokenBudget}")
+        Row(Modifier.horizontalScroll(rememberScrollState())) {
+            listOf(10_000, 50_000, 100_000, 500_000).forEach { n -> TextButton(onClick = { updateAgent(agentConfig.copy(tokenBudget = n)) }) { Text("${n / 1000}k", color = if (agentConfig.tokenBudget == n) c.accent else c.subtext) } }
+        }
+        Text("Requires provider-reported usage; a single request may exceed the budget.", color = c.subtext, fontSize = 11.sp)
+        FieldLabel("Request timeout: ${agentConfig.timeoutSeconds}s")
+        Row(Modifier.horizontalScroll(rememberScrollState())) {
+            listOf(30, 90, 180, 300, 600).forEach { n -> TextButton(onClick = { updateAgent(agentConfig.copy(timeoutSeconds = n)) }) { Text("${n}s", color = if (agentConfig.timeoutSeconds == n) c.accent else c.subtext) } }
+        }
+        FieldLabel("Permission mode: ${agentConfig.permission.label}")
+        Row(Modifier.horizontalScroll(rememberScrollState())) {
+            com.peta.workspace.agent.AgentPermission.entries.forEach { mode -> TextButton(onClick = { updateAgent(agentConfig.copy(permission = mode)) }) { Text(mode.label, color = if (agentConfig.permission == mode) c.accent else c.subtext) } }
+        }
+        Text("Folder reads, writes, uploads and deletes always require approval. Delete is permanent. Sensitive-name and path checks are not a substitute for reviewing files.", color = c.subtext, fontSize = 11.sp)
+    }
+}
+
+@Composable
 private fun GeneralSettings(vm: MainViewModel, onBack: () -> Unit) {
     val c = LocalPetaColors.current
     val context = LocalContext.current
@@ -706,8 +749,6 @@ private fun GeneralSettings(vm: MainViewModel, onBack: () -> Unit) {
     var haptics by remember { mutableStateOf(SettingsStore.haptics(context)) }
     var autoApprove by remember { mutableStateOf(SettingsStore.agentAutoApprove(context)) }
     var bgAutomation by remember { mutableStateOf(SettingsStore.bgAutomation(context)) }
-    var agentConfig by remember { mutableStateOf(com.peta.workspace.agent.AgentSettings.load(context)) }
-    fun updateAgent(next: com.peta.workspace.agent.AgentConfig) { agentConfig = next; com.peta.workspace.agent.AgentSettings.save(context, next) }
     var workspaceLabel by remember { mutableStateOf(vm.workspaceFolderLabel()) }
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
@@ -732,28 +773,7 @@ private fun GeneralSettings(vm: MainViewModel, onBack: () -> Unit) {
         item { ToggleRow("Send with Enter", "Off shows a newline key", enterSend) { enterSend = it; SettingsStore.setSendWithEnter(context, it) } }
         item { ToggleRow("Haptics", "Vibrate on actions", haptics) { haptics = it; SettingsStore.setHaptics(context, it) } }
         item { SectionTitle("Agent") }
-        item {
-            CardBlock {
-                FieldLabel("Agent step limit: ${if (agentConfig.maxSteps == 0) "Unlimited" else agentConfig.maxSteps}")
-                Row(Modifier.horizontalScroll(rememberScrollState())) {
-                    listOf(10, 50, 100, 1000, 0).forEach { n -> TextButton(onClick = { updateAgent(agentConfig.copy(maxSteps = n)) }) { Text(if (n == 0) "Unlimited" else "$n", color = if (agentConfig.maxSteps == n) c.accent else c.subtext) } }
-                }
-                FieldLabel("Token budget: ${agentConfig.tokenBudget}")
-                Row(Modifier.horizontalScroll(rememberScrollState())) {
-                    listOf(10_000, 50_000, 100_000, 500_000).forEach { n -> TextButton(onClick = { updateAgent(agentConfig.copy(tokenBudget = n)) }) { Text("${n / 1000}k", color = if (agentConfig.tokenBudget == n) c.accent else c.subtext) } }
-                }
-                Text("Requires provider-reported usage; a single request may exceed the budget.", color = c.subtext, fontSize = 11.sp)
-                FieldLabel("Request timeout: ${agentConfig.timeoutSeconds}s")
-                Row(Modifier.horizontalScroll(rememberScrollState())) {
-                    listOf(30, 90, 180, 300, 600).forEach { n -> TextButton(onClick = { updateAgent(agentConfig.copy(timeoutSeconds = n)) }) { Text("${n}s", color = if (agentConfig.timeoutSeconds == n) c.accent else c.subtext) } }
-                }
-                FieldLabel("Permission mode: ${agentConfig.permission.label}")
-                Row(Modifier.horizontalScroll(rememberScrollState())) {
-                    com.peta.workspace.agent.AgentPermission.entries.forEach { mode -> TextButton(onClick = { updateAgent(agentConfig.copy(permission = mode)) }) { Text(mode.label, color = if (agentConfig.permission == mode) c.accent else c.subtext) } }
-                }
-                Text("Folder reads, writes, uploads and deletes always require approval. Delete is permanent. Sensitive-name and path checks are not a substitute for reviewing files.", color = c.subtext, fontSize = 11.sp)
-            }
-        }
+        item { AgentControls() }
         item { ToggleRow("Legacy tool auto-approve", "Applies to legacy tools, not Agent Mode folder actions", autoApprove) { autoApprove = it; SettingsStore.setAgentAutoApprove(context, it) } }
         item { ToggleRow("Background automation", "Allow timers to run while app is closed", bgAutomation) { bgAutomation = it; SettingsStore.setBgAutomation(context, it) } }
         item { SectionTitle("Workspace") }

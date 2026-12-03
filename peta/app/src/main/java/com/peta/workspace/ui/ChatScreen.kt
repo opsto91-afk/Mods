@@ -17,6 +17,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -79,6 +81,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -103,6 +106,8 @@ import com.peta.workspace.ui.theme.LocalPetaColors
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 
 @Composable
 fun ChatScreen(vm: MainViewModel, onOpenDrawer: () -> Unit) {
@@ -119,6 +124,7 @@ fun ChatScreen(vm: MainViewModel, onOpenDrawer: () -> Unit) {
     val context = LocalContext.current
     var showModelMenu by remember { mutableStateOf(false) }
     var showWebMenu by remember { mutableStateOf(false) }
+    var showWorkerStatus by remember { mutableStateOf(false) }
     var attachType by remember { mutableStateOf("*/*") }
     val webTabs by vm.webTabs.collectAsState()
     var renameTarget by remember { mutableStateOf<Chat?>(null) }
@@ -132,6 +138,14 @@ fun ChatScreen(vm: MainViewModel, onOpenDrawer: () -> Unit) {
         picker.launch(arrayOf(mime))
     }
 
+    val workers = webTabs.filter { it.chatId == chat?.id || it.chatId == null }
+    if (showWorkerStatus) {
+        WorkerStatusDialog(workers = workers, onDismiss = { showWorkerStatus = false }, onOpen = { id ->
+            showWorkerStatus = false
+            if (id != null) vm.selectWebTab(id)
+            vm.selectTab(MainTab.WEB)
+        })
+    }
     val messages = chat?.messages.orEmpty()
     LaunchedEffect(messages.size, liveText, liveTools.size) {
         val count = messages.size + if (busy) 1 else 0
@@ -208,7 +222,7 @@ fun ChatScreen(vm: MainViewModel, onOpenDrawer: () -> Unit) {
                 }
             }
             Box {
-                IconButton(onClick = { showWebMenu = true }) {
+                IconButton(onClick = { showWebMenu = true }, enabled = !busy) {
                     Icon(
                         Icons.Filled.Language, "Web AI tab",
                         tint = if (chat?.webTabId != null) c.accent else c.subtext
@@ -248,10 +262,29 @@ fun ChatScreen(vm: MainViewModel, onOpenDrawer: () -> Unit) {
             IconButton(onClick = { vm.newChat() }) { Icon(Icons.Filled.Add, "New chat", tint = c.text) }
         }
 
+        // Explicit mode selector: direct Web AI remains available without hiding Agent Mode.
+        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp).background(c.surface, RoundedCornerShape(14.dp)).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            ModeChoice("API chat", chat?.directWebTabId == null && chat?.agentMode != true, !busy, Modifier.weight(1f)) { vm.setDirectWebTab(null) }
+            ModeChoice("Agent", chat?.agentMode == true, !busy, Modifier.weight(1f)) { vm.setAgentMode(true) }
+            ModeChoice("Direct Web", chat?.directWebTabId != null, !busy, Modifier.weight(1f)) { showWebMenu = true }
+        }
+        if (chat?.agentMode == true) {
+            Surface(color = c.surfaceHigh, shape = RoundedCornerShape(14.dp), border = androidx.compose.foundation.BorderStroke(1.dp, c.border), modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) {
+                Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    Text("MASTER AGENT", color = c.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text("${workers.size} Web AI tab${if (workers.size == 1) "" else "s"} · ${settings.preset.name} / ${settings.model}", color = c.text, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Workers & status", modifier = Modifier.clickable { showWorkerStatus = true }.padding(end = 16.dp, top = 7.dp, bottom = 3.dp), color = c.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Agent settings", modifier = Modifier.clickable { vm.openAgentSettings() }.padding(vertical = 7.dp), color = c.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+
         // Messages
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (messages.isEmpty() && !busy) {
-                EmptyState(onSuggestion = { vm.setDraft(it) })
+                if (chat?.agentMode == true) AgentEmptyState(onSuggestion = { vm.setDraft(it) }) else EmptyState(onSuggestion = { vm.setDraft(it) })
             } else {
                 LazyColumn(
                     state = listState,
@@ -303,6 +336,66 @@ fun ChatScreen(vm: MainViewModel, onOpenDrawer: () -> Unit) {
             onAttach = { mime -> pickAttach(mime) },
             sendOnEnter = SettingsStore.sendWithEnter(context)
         )
+    }
+}
+
+@Composable
+private fun ModeChoice(label: String, selected: Boolean, enabled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val c = LocalPetaColors.current
+    Box(modifier.clip(RoundedCornerShape(10.dp)).background(if (selected) c.surfaceHigh else Color.Transparent).clickable(enabled = enabled, onClick = onClick).padding(vertical = 9.dp), contentAlignment = Alignment.Center) {
+        Text(label, color = if (selected) c.accent else c.subtext, fontSize = 12.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
+    }
+}
+
+@Composable
+private fun WorkerStatusDialog(workers: List<com.peta.workspace.web.WebTab>, onDismiss: () -> Unit, onOpen: (String?) -> Unit) {
+    val c = LocalPetaColors.current
+    val statuses = remember { mutableStateMapOf<String, String>() }
+    var refresh by remember { mutableStateOf(0) }
+    LaunchedEffect(workers.map { it.id }, refresh) {
+        statuses.clear()
+        coroutineScope {
+            workers.forEach { tab -> launch {
+                statuses[tab.id] = "Checking…"
+                statuses[tab.id] = com.peta.workspace.web.WebAiBridge.status(tab.id)
+            } }
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Web AI workers", color = c.text) },
+        text = {
+            Column(Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState())) {
+                Text("Open each tab and sign in. Status is a page heuristic, not proof of login or successful messaging.", color = c.subtext, fontSize = 12.sp)
+                if (workers.isEmpty()) Text("No workers in this chat yet. Add one in Web AI.", color = c.text, modifier = Modifier.padding(top = 12.dp), fontSize = 13.sp)
+                workers.forEach { tab ->
+                    Column(Modifier.fillMaxWidth().clickable { onOpen(tab.id) }.padding(vertical = 9.dp)) {
+                        Text(tab.title, color = c.text, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(statuses[tab.id] ?: "Checking…", color = c.subtext, fontSize = 12.sp)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onOpen(null) }) { Text("Open Web AI") } },
+        dismissButton = { Row { TextButton(onClick = { refresh++ }) { Text("Refresh") }; TextButton(onClick = onDismiss) { Text("Close") } } }
+    )
+}
+
+@Composable
+private fun AgentEmptyState(onSuggestion: (String) -> Unit) {
+    val c = LocalPetaColors.current
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 18.dp), verticalArrangement = Arrangement.Center) {
+        Text("Your master agent", color = c.text, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(8.dp))
+        Text("The API model can delegate tasks to your Web AI tabs, read replies and follow up. Approve actions when asked.", color = c.subtext, fontSize = 13.sp, lineHeight = 19.sp)
+        Spacer(Modifier.height(14.dp))
+        Text("1. Set up an API provider
+2. Add and sign in to Web AI workers
+3. Give the agent a task", color = c.text, fontSize = 13.sp, lineHeight = 21.sp)
+        Spacer(Modifier.height(16.dp))
+        Surface(color = c.surface, shape = RoundedCornerShape(14.dp), border = androidx.compose.foundation.BorderStroke(1.dp, c.border), modifier = Modifier.fillMaxWidth().clickable {
+            onSuggestion("Ask DeepSeek to write a Python function that checks whether a number is prime. Ask Gemini to review it, then summarize their actual replies.")
+        }) { Text("Try an example: delegate code, get a review →", color = c.accent, fontSize = 13.sp, modifier = Modifier.padding(14.dp)) }
     }
 }
 
