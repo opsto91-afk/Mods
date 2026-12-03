@@ -231,11 +231,15 @@ object AiApiClient {
                     i++
                 }
                 is AgentTurnItem.ToolResult -> {
-                    // Group consecutive ToolResults into a single user functionResponse turn
+                    // Prompt/JSON fallback responses are plain text, not native function calls.
+                    val previous = history.getOrNull(i - 1) as? AgentTurnItem.Assistant
+                    val raw = previous?.rawGeminiParts
+                    val hasNativeCall = raw != null && (0 until raw.length()).any { raw.optJSONObject(it)?.has("functionCall") == true }
+                    val textResult = tools.isEmpty() || (raw != null && !hasNativeCall)
                     val respParts = JSONArray()
                     while (i < history.size && history[i] is AgentTurnItem.ToolResult) {
                         val tr = history[i] as AgentTurnItem.ToolResult
-                        if (tools.isEmpty()) {
+                        if (textResult) {
                             respParts.put(JSONObject().put("text", "<tool_result name=\"${tr.toolName}\">\n${tr.output}\n</tool_result>"))
                         } else {
                             respParts.put(JSONObject().apply {
