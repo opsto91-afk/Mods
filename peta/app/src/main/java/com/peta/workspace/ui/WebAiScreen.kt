@@ -325,6 +325,7 @@ private fun WebSessionView(vm: MainViewModel, tab: WebTab, holders: MutableMap<S
                 callback: ValueCallback<Array<Uri>>?,
                 params: FileChooserParams?
             ): Boolean {
+                if (WebAiBridge.handleFileChooser(tab.id, webView, callback, params)) return true
                 filePathCallback?.onReceiveValue(null)
                 filePathCallback = callback
                 val types = params?.acceptTypes?.filter { it.isNotBlank() }?.toTypedArray()

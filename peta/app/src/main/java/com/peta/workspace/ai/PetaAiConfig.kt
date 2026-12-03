@@ -147,7 +147,7 @@ sealed class AgentTurnItem {
     data class ToolResult(val callId: String, val toolName: String, val output: String) : AgentTurnItem()
 }
 
-data class ModelResponse(val text: String, val toolCalls: List<ToolCallSpec>, val rawGeminiParts: JSONArray? = null)
+data class ModelResponse(val text: String, val toolCalls: List<ToolCallSpec>, val rawGeminiParts: JSONArray? = null, val totalTokens: Long? = null)
 
 data class ToolCallSpec(
     val id: String = UUID.randomUUID().toString(),

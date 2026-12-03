@@ -41,9 +41,24 @@ jobs:
 
       - name: Build TSRK APK
         working-directory: peta
+        env:
+          TSRK_KEYSTORE_BASE64: ${{ secrets.TSRK_KEYSTORE_BASE64 }}
+          TSRK_KEYSTORE_PASSWORD: ${{ secrets.TSRK_KEYSTORE_PASSWORD }}
+          TSRK_KEY_ALIAS: ${{ secrets.TSRK_KEY_ALIAS }}
+          TSRK_KEY_PASSWORD: ${{ secrets.TSRK_KEY_PASSWORD }}
         run: |
-          set -o pipefail
-          gradle :app:assembleRelease --no-daemon --stacktrace 2>&1 | tee "$RUNNER_TEMP/peta-build.log"
+          set -euo pipefail
+          if [ -n "$TSRK_KEYSTORE_BASE64" ]; then
+            test -n "$TSRK_KEYSTORE_PASSWORD" && test -n "$TSRK_KEY_ALIAS" && test -n "$TSRK_KEY_PASSWORD"
+            export TSRK_KEYSTORE_PATH="$RUNNER_TEMP/tsrk-release.jks"
+            printf '%s' "$TSRK_KEYSTORE_BASE64" | base64 --decode > "$TSRK_KEYSTORE_PATH"
+            chmod 600 "$TSRK_KEYSTORE_PATH"
+          elif [ -n "$TSRK_KEYSTORE_PASSWORD$TSRK_KEY_ALIAS$TSRK_KEY_PASSWORD" ]; then
+            echo 'Incomplete signing configuration' >&2; exit 1
+          else
+            echo '::warning::No persistent signing key configured; this debug-signed APK may not update another build.'
+          fi
+          gradle :app:testDebugUnitTest :app:assembleRelease --no-daemon --stacktrace 2>&1 | tee "$RUNNER_TEMP/peta-build.log"
           mkdir -p dist
           cp app/build/outputs/apk/release/app-release.apk dist/TSRK-v1-arm64.apk
           ls -lh dist/TSRK-v1-arm64.apk

@@ -13,8 +13,8 @@ android {
         applicationId = "com.peta.workspace"
         minSdk = 28
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.3.0-phase1"
+        versionCode = 5
+        versionName = "1.4.0"
         ndk { abiFilters += "arm64-v8a" }
         externalNativeBuild {
             cmake {
@@ -24,10 +24,24 @@ android {
         }
     }
 
+    val releaseStore = System.getenv("TSRK_KEYSTORE_PATH")
+    val releasePassword = System.getenv("TSRK_KEYSTORE_PASSWORD")
+    val releaseAlias = System.getenv("TSRK_KEY_ALIAS")
+    val releaseKeyPassword = System.getenv("TSRK_KEY_PASSWORD")
+    val signingValues = listOf(releaseStore, releasePassword, releaseAlias, releaseKeyPassword)
+    require(signingValues.all { it.isNullOrBlank() } || signingValues.all { !it.isNullOrBlank() }) { "All TSRK signing values must be configured together" }
+    if (!releaseStore.isNullOrBlank()) {
+        signingConfigs.create("stableRelease") {
+            storeFile = file(releaseStore)
+            storePassword = releasePassword
+            keyAlias = releaseAlias
+            keyPassword = releaseKeyPassword
+        }
+    }
     buildTypes {
         debug { isMinifyEnabled = false; isDebuggable = true }
         release {
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (releaseStore.isNullOrBlank()) "debug" else "stableRelease")
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }

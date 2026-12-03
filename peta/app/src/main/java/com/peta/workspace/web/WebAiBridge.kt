@@ -1,6 +1,11 @@
 package com.peta.workspace.web
 
 import android.webkit.WebView
+import android.net.Uri
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -17,6 +22,18 @@ import kotlin.coroutines.resume
 object WebAiBridge {
     private val views = ConcurrentHashMap<String, WebView>()
     private val locks = ConcurrentHashMap<String, Mutex>()
+    private data class PendingUpload(val uri: Uri, val expectedHost: String, val delivered: CompletableDeferred<Boolean>)
+    private val pendingUploads = ConcurrentHashMap<String, PendingUpload>()
+
+    /** Called only by the worker WebChromeClient, on the main thread. */
+    fun handleFileChooser(tabId: String, view: WebView?, callback: ValueCallback<Array<Uri>>?, params: WebChromeClient.FileChooserParams?): Boolean {
+        val pending = pendingUploads.remove(tabId) ?: return false
+        val host = view?.url?.let { Uri.parse(it) }
+        val safe = view === views[tabId] && host?.scheme.equals("https", true) && host?.host.equals(pending.expectedHost, true) && params?.mode == WebChromeClient.FileChooserParams.MODE_OPEN && callback != null
+        callback?.onReceiveValue(if (safe) arrayOf(pending.uri) else null)
+        pending.delivered.complete(safe)
+        return true
+    }
 
     fun register(tabId: String, webView: WebView) { views[tabId] = webView }
     fun unregister(tabId: String, webView: WebView? = null) {
@@ -130,6 +147,35 @@ object WebAiBridge {
             problem(s) ?: s.answers.lastOrNull() ?: "ERROR: No assistant answer found."
         } catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (e: Exception) { "ERROR: Could not read Web AI: ${e.message}" }
+    }
+
+    suspend fun sendFile(tabId: String, uri: Uri, message: String, timeoutMs: Long = 90_000, expectedHost: String): String {
+        val view = views[tabId] ?: return "ERROR: Worker not loaded."
+        if (expectedHost.isBlank()) return "ERROR: Worker host unavailable."
+        val result = locks.getOrPut(tabId) { Mutex() }.withLock {
+            try {
+                val current = withContext(Dispatchers.Main) { view.url?.let { Uri.parse(it) } }
+                if (!current?.scheme.equals("https", true) || !current?.host.equals(expectedHost, true)) return@withLock "ERROR: Worker has navigated away from its approved HTTPS host."
+                problem(snapshot(eval(view, snapshotJs)))?.let { return@withLock it }
+                val pending = PendingUpload(uri, expectedHost, CompletableDeferred())
+                if (pendingUploads.putIfAbsent(tabId, pending) != null) return@withLock "ERROR: Another upload is already pending."
+                try {
+                    val status = decode(eval(view, """(function(){
+                        var input = document.querySelector('input[type=file]');
+                        if (!input) return 'NO_INPUT'; input.click(); return 'OPENED';
+                    })()"""))
+                    if (status != "OPENED") return@withLock "ERROR: File upload control not found."
+                    val delivered = withTimeoutOrNull(8_000) { pending.delivered.await() } ?: false
+                    if (!delivered) return@withLock "ERROR: File chooser did not accept this file; upload is not confirmed."
+                    "ATTACHED"
+                } finally { pendingUploads.remove(tabId, pending) }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { "ERROR: File attachment failed: ${e.message}" }
+        }
+        if (result != "ATTACHED") return result
+        if (message.isBlank()) return "File handed to the website. Upload completion is not verified; check the tab before sending."
+        // Site upload processing is asynchronous and cannot be verified generically.
+        return "File handed to the website, but upload completion and message delivery are not verified. Open the worker tab to finish sending the message."
     }
 
     suspend fun ask(tabId: String, prompt: String, timeoutMs: Long = 90_000): String {

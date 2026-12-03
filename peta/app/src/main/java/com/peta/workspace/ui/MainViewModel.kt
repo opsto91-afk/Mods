@@ -313,7 +313,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         override suspend fun approve(call: com.peta.workspace.ai.ToolCallSpec): Boolean {
                             val response = CompletableDeferred<Boolean>()
                             approvalResult = response
-                            _approval.value = ToolApproval(com.peta.workspace.agent.PetaTools.summarize(call.name, call.args), call.args.toString(2).take(3000))
+                            val ordered = org.json.JSONObject().apply {
+                                for (key in listOf("name", "path", "message", "content", "data")) if (call.args.has(key)) {
+                                    val value = call.args.optString(key)
+                                    put(key, if (key == "data") "[base64 image: ${value.length} characters]" else value.take(1800) + if (value.length > 1800) " … [truncated]" else "")
+                                }
+                                for (key in call.args.keys()) if (!has(key)) put(key, call.args.opt(key))
+                            }
+                            _approval.value = ToolApproval(call.name, ordered.toString(2).take(3500))
                             return try { withTimeoutOrNull(120_000) { response.await() } ?: false }
                             finally { _approval.value = null; approvalResult = null }
                         }

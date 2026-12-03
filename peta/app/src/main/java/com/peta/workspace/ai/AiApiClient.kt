@@ -100,7 +100,7 @@ object AiApiClient {
         if (resp.toolCalls.isEmpty() && resp.text.contains("<tool_call>")) {
             val (cleanText, parsedCalls) = extractXmlToolCalls(resp.text)
             if (parsedCalls.isNotEmpty()) {
-                return@withContext ModelResponse(cleanText, parsedCalls, resp.rawGeminiParts)
+                return@withContext ModelResponse(cleanText, parsedCalls, resp.rawGeminiParts, resp.totalTokens)
             }
         }
         resp
@@ -317,7 +317,7 @@ object AiApiClient {
                     )
                 }
             }
-            return ModelResponse(textSb.toString().trim(), calls, parts)
+            return ModelResponse(textSb.toString().trim(), calls, parts, root.optJSONObject("usageMetadata")?.takeIf { it.has("totalTokenCount") }?.optLong("totalTokenCount"))
         }
     }
 
@@ -450,7 +450,7 @@ object AiApiClient {
                     )
                 }
             }
-            return ModelResponse(content.trim(), calls)
+            return ModelResponse(content.trim(), calls, totalTokens = root.optJSONObject("usage")?.takeIf { it.has("total_tokens") }?.optLong("total_tokens"))
         }
     }
 
@@ -559,7 +559,7 @@ object AiApiClient {
                     }
                 }
             }
-            return ModelResponse(textSb.toString().trim(), calls)
+            return ModelResponse(textSb.toString().trim(), calls, totalTokens = root.optJSONObject("usage")?.takeIf { it.has("input_tokens") && it.has("output_tokens") }?.let { it.optLong("input_tokens") + it.optLong("output_tokens") })
         }
     }
 

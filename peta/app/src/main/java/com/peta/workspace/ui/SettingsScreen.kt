@@ -706,6 +706,8 @@ private fun GeneralSettings(vm: MainViewModel, onBack: () -> Unit) {
     var haptics by remember { mutableStateOf(SettingsStore.haptics(context)) }
     var autoApprove by remember { mutableStateOf(SettingsStore.agentAutoApprove(context)) }
     var bgAutomation by remember { mutableStateOf(SettingsStore.bgAutomation(context)) }
+    var agentConfig by remember { mutableStateOf(com.peta.workspace.agent.AgentSettings.load(context)) }
+    fun updateAgent(next: com.peta.workspace.agent.AgentConfig) { agentConfig = next; com.peta.workspace.agent.AgentSettings.save(context, next) }
     var workspaceLabel by remember { mutableStateOf(vm.workspaceFolderLabel()) }
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
@@ -730,7 +732,29 @@ private fun GeneralSettings(vm: MainViewModel, onBack: () -> Unit) {
         item { ToggleRow("Send with Enter", "Off shows a newline key", enterSend) { enterSend = it; SettingsStore.setSendWithEnter(context, it) } }
         item { ToggleRow("Haptics", "Vibrate on actions", haptics) { haptics = it; SettingsStore.setHaptics(context, it) } }
         item { SectionTitle("Agent") }
-        item { ToggleRow("Auto-approve tools", "Skip confirmations for file writes and commands", autoApprove) { autoApprove = it; SettingsStore.setAgentAutoApprove(context, it) } }
+        item {
+            CardBlock {
+                FieldLabel("Agent step limit: ${if (agentConfig.maxSteps == 0) "Unlimited" else agentConfig.maxSteps}")
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    listOf(10, 50, 100, 1000, 0).forEach { n -> TextButton(onClick = { updateAgent(agentConfig.copy(maxSteps = n)) }) { Text(if (n == 0) "Unlimited" else "$n", color = if (agentConfig.maxSteps == n) c.accent else c.subtext) } }
+                }
+                FieldLabel("Token budget: ${agentConfig.tokenBudget}")
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    listOf(10_000, 50_000, 100_000, 500_000).forEach { n -> TextButton(onClick = { updateAgent(agentConfig.copy(tokenBudget = n)) }) { Text("${n / 1000}k", color = if (agentConfig.tokenBudget == n) c.accent else c.subtext) } }
+                }
+                Text("Requires provider-reported usage; a single request may exceed the budget.", color = c.subtext, fontSize = 11.sp)
+                FieldLabel("Request timeout: ${agentConfig.timeoutSeconds}s")
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    listOf(30, 90, 180, 300, 600).forEach { n -> TextButton(onClick = { updateAgent(agentConfig.copy(timeoutSeconds = n)) }) { Text("${n}s", color = if (agentConfig.timeoutSeconds == n) c.accent else c.subtext) } }
+                }
+                FieldLabel("Permission mode: ${agentConfig.permission.label}")
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    com.peta.workspace.agent.AgentPermission.entries.forEach { mode -> TextButton(onClick = { updateAgent(agentConfig.copy(permission = mode)) }) { Text(mode.label, color = if (agentConfig.permission == mode) c.accent else c.subtext) } }
+                }
+                Text("Folder reads, writes, uploads and deletes always require approval. Delete is permanent. Sensitive-name and path checks are not a substitute for reviewing files.", color = c.subtext, fontSize = 11.sp)
+            }
+        }
+        item { ToggleRow("Legacy tool auto-approve", "Applies to legacy tools, not Agent Mode folder actions", autoApprove) { autoApprove = it; SettingsStore.setAgentAutoApprove(context, it) } }
         item { ToggleRow("Background automation", "Allow timers to run while app is closed", bgAutomation) { bgAutomation = it; SettingsStore.setBgAutomation(context, it) } }
         item { SectionTitle("Workspace") }
         item {
