@@ -389,9 +389,7 @@ private fun AgentEmptyState(onSuggestion: (String) -> Unit) {
         Spacer(Modifier.height(8.dp))
         Text("The API model can delegate tasks to your Web AI tabs, read replies and follow up. Approve actions when asked.", color = c.subtext, fontSize = 13.sp, lineHeight = 19.sp)
         Spacer(Modifier.height(14.dp))
-        Text("1. Set up an API provider
-2. Add and sign in to Web AI workers
-3. Give the agent a task", color = c.text, fontSize = 13.sp, lineHeight = 21.sp)
+        Text("1. Set up an API provider\n2. Add and sign in to Web AI workers\n3. Give the agent a task", color = c.text, fontSize = 13.sp, lineHeight = 21.sp)
         Spacer(Modifier.height(16.dp))
         Surface(color = c.surface, shape = RoundedCornerShape(14.dp), border = androidx.compose.foundation.BorderStroke(1.dp, c.border), modifier = Modifier.fillMaxWidth().clickable {
             onSuggestion("Ask DeepSeek to write a Python function that checks whether a number is prime. Ask Gemini to review it, then summarize their actual replies.")
