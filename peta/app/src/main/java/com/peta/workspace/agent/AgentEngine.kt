@@ -94,7 +94,7 @@ object AgentEngine {
                 if (agentMode) {
                     val usage = response.totalTokens
                         ?: return Result("Stopped: provider did not report token usage, so the agent budget cannot be enforced. Try a provider that reports usage.", recorded.toList(), openUrl, true)
-                    if (usage < 0) return Result("Stopped: invalid provider token usage.", recorded.toList(), openUrl, true)
+                    if (usage <= 0) return Result("Stopped: invalid provider token usage.", recorded.toList(), openUrl, true)
                     tokensUsed += usage
                     if (tokensUsed >= config.tokenBudget) return Result("Stopped: token budget reached ($tokensUsed / ${config.tokenBudget}).", recorded.toList(), openUrl, true)
                 }
@@ -130,7 +130,7 @@ object AgentEngine {
                     if (out.startsWith("OPEN_URL:")) openUrl = out.removePrefix("OPEN_URL:")
                     val isError = out.startsWith("ERROR") || (agentMode && !runCatching { org.json.JSONObject(out).optBoolean("ok", false) }.getOrDefault(false))
                     recorded[idx] = running.copy(
-                        output = if (agentMode) (if (isError) "Action failed. Details withheld from trace." else "Completed. Content withheld from trace.") else out, running = false, error = isError,
+                        output = if (agentMode) (if (isError) "Action failed. Details withheld from trace." else if (runCatching { org.json.JSONObject(out).optBoolean("pending") }.getOrDefault(false)) "Needs manual completion in worker tab." else "Completed. Content withheld from trace.") else out, running = false, error = isError,
                         durationMs = System.currentTimeMillis() - start
                     )
                     listener?.onUpdate(accumulated, recorded.toList(), step)

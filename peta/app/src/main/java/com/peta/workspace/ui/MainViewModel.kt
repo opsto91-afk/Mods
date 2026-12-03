@@ -263,7 +263,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (_busy.value) return
         val directTab = chat.directWebTabId?.let { id -> _webTabs.value.firstOrNull { it.id == id && (it.chatId == null || it.chatId == chat.id) } }
         if (chat.directWebTabId != null && directTab == null) { toast("Web AI tab not found — choose another tab"); return }
-        if (chat.agentMode && _attachments.value.isNotEmpty()) { toast("Agent file uploads are not available in Phase 1"); return }
+        if (chat.agentMode && _attachments.value.isNotEmpty()) { toast("Agent attachments: choose a workspace folder and refer to the file path; finishing an upload may require the Web AI tab"); return }
         if (directTab != null && _attachments.value.isNotEmpty()) { toast("Direct Web AI chat supports text only; upload files in the Web AI tab") ; return }
         if (directTab != null && text.isBlank()) return
         val research = _researchMode.value
@@ -320,6 +320,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                 }
                                 for (key in call.args.keys()) if (!has(key)) put(key, call.args.opt(key))
                             }
+                            val worker = call.args.optString("name")
+                            val target = com.peta.workspace.agent.PetaTools.availableWebTabs(c, base.id).filter { it.id == worker || it.title.equals(worker, true) }.singleOrNull()
+                            if (target != null) ordered.put("approved_worker_url", target.url)
                             _approval.value = ToolApproval(call.name, ordered.toString(2).take(3500))
                             return try { withTimeoutOrNull(120_000) { response.await() } ?: false }
                             finally { _approval.value = null; approvalResult = null }

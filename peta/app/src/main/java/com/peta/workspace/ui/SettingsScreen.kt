@@ -124,7 +124,7 @@ private fun SettingsHome(vm: MainViewModel, onOpen: (String) -> Unit) {
         item { SettingRow("General", "Theme, behavior, workspace, privacy") { onOpen("general") } }
         item {
             Spacer(Modifier.height(12.dp))
-            Text("TSRK 1.2.0", color = c.subtext, fontSize = 11.sp)
+            Text("TSRK 1.4.0", color = c.subtext, fontSize = 11.sp)
         }
     }
 }

@@ -28,7 +28,7 @@ object AgentWorkerTools {
         schema("delete_file", "Delete one file within the selected folder; always requires approval.", mapOf("path" to "Relative file path")),
         schema("write_file", "Create or overwrite a text file inside the selected folder.", mapOf("path" to "Relative path", "content" to "Text content")),
         schema("save_image", "Save PNG, JPEG or WebP image data into the selected folder.", mapOf("path" to "Relative image filename", "data" to "Base64 encoded image")),
-        schema("send_file_to_web_ai", "Attach a chosen-folder file to the worker and optionally send a message. Requires user approval.", mapOf("name" to "Worker name or ID", "path" to "Relative file path", "message" to "Optional message"), listOf("name", "path")),
+        schema("send_file_to_web_ai", "Offer a chosen-folder file to the worker's file chooser. User approval and manual completion in the worker tab are required; a message is not sent.", mapOf("name" to "Worker name or ID", "path" to "Relative file path", "message" to "Optional message"), listOf("name", "path")),
         schema("save_web_ai_output", "Save the last text reply from a worker in the selected folder.", mapOf("name" to "Worker name or ID", "path" to "Relative destination path"))
     )
 
@@ -70,7 +70,7 @@ object AgentWorkerTools {
             "send_to_web_ai" -> {
                 val message = call.args.optString("message")
                 if (message.isBlank()) return result(false, "Message is empty.")
-                WebAiBridge.ask(tab.id, message, AgentSettings.load(c).timeoutSeconds * 1000L)
+                WebAiBridge.ask(tab.id, message, AgentSettings.load(c).timeoutSeconds * 1000L, android.net.Uri.parse(tab.url).host.orEmpty())
             }
             "read_last_reply" -> WebAiBridge.readPage(tab.id)
             "send_file_to_web_ai" -> {
@@ -84,6 +84,8 @@ object AgentWorkerTools {
             }
             else -> return result(false, "Unknown tool")
         }
+        if (call.name == "send_file_to_web_ai" && !value.startsWith("ERROR"))
+            return JSONObject().put("ok", true).put("pending", true).put("result", value).toString()
         return result(!value.startsWith("ERROR"), value)
     }
 }

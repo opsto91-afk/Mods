@@ -178,19 +178,26 @@ object WebAiBridge {
         return "File handed to the website, but upload completion and message delivery are not verified. Open the worker tab to finish sending the message."
     }
 
-    suspend fun ask(tabId: String, prompt: String, timeoutMs: Long = 90_000): String {
+    private fun guardHost(js: String, host: String?): String = if (host == null) js else
+        "(function(){if(location.protocol !== 'https:' || location.hostname.toLowerCase() !== ${JSONObject.quote(host.lowercase())}) return 'ORIGIN_CHANGED'; return $js;})()"
+
+    suspend fun ask(tabId: String, prompt: String, timeoutMs: Long = 90_000, expectedHost: String? = null): String {
         val lock = locks.getOrPut(tabId) { Mutex() }
         return lock.withLock {
             val view = views[tabId] ?: return@withLock "ERROR: Web AI tab is not loaded. Open it first."
             try {
                 val before = snapshot(eval(view, snapshotJs))
                 problem(before)?.let { return@withLock it }
-                when (decode(eval(view, insertJs(prompt)))) {
+                when (decode(eval(view, guardHost(insertJs(prompt), expectedHost)))) {
+                    "ORIGIN_CHANGED" -> return@withLock "ERROR: Worker has navigated away from its approved HTTPS host."
                     "LOGIN" -> return@withLock "ERROR: Sign in to this Web AI tab first."
                     "NO_INPUT" -> return@withLock "ERROR: Message box not found. Open the tab and check it."
                 }
                 delay(400) // Allow reactive frontends to enable the send control.
-                if (decode(eval(view, sendJs)) == "NO_INPUT") return@withLock "ERROR: Message box disappeared before sending."
+                when (decode(eval(view, guardHost(sendJs, expectedHost)))) {
+                    "ORIGIN_CHANGED" -> return@withLock "ERROR: Worker navigated away before sending."
+                    "NO_INPUT" -> return@withLock "ERROR: Message box disappeared before sending."
+                }
                 val deadline = System.currentTimeMillis() + timeoutMs
                 var last = ""
                 var stable = 0
