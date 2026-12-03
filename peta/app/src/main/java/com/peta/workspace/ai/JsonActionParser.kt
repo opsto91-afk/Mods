@@ -2,7 +2,7 @@ package com.peta.workspace.ai
 
 import org.json.JSONObject
 
-/** Strictly accepts a complete JSON action from the model, and only registered tools. */
+/** Parse complete JSON actions. The engine must reject names outside its live registry. */
 object JsonActionParser {
     fun parse(text: String, allowed: Set<String>): ToolCallSpec? {
         val trimmed = text.trim()
@@ -10,7 +10,7 @@ object JsonActionParser {
         return runCatching {
             val obj = JSONObject(trimmed)
             val name = obj.optString("tool")
-            if (name !in allowed) return null
+            if (name !in allowed && !name.matches(Regex("[A-Za-z_][A-Za-z0-9_]{0,63}"))) return null
             val args = obj.optJSONObject("args") ?: return null
             if (obj.length() != 2) return null
             ToolCallSpec(name = name, args = args)

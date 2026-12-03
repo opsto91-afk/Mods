@@ -19,7 +19,7 @@ object AgentEngine {
     interface Listener {
         fun onUpdate(text: String, tools: List<ToolActivity>, step: Int)
         suspend fun approve(call: ToolCallSpec): Boolean = false
-        fun switchTab(id: String) {}
+        fun switchTab(id: String)
     }
 
     data class Result(
@@ -123,8 +123,9 @@ object AgentEngine {
                         previousCall = signature
                         if (repeated >= 3) return Result("Stopped: repeated identical tool call detected.", recorded.toList(), openUrl, true)
                     }
-                    val summary = if (agentMode) tc.name else PetaTools.summarize(tc.name, tc.args)
-                    val running = ToolActivity(name = tc.name, summary = summary, running = true, step = step)
+                    val registered = tools.any { it.name == tc.name }
+                    val summary = if (!registered) "unknown_tool" else if (agentMode) tc.name else PetaTools.summarize(tc.name, tc.args)
+                    val running = ToolActivity(name = if (registered) tc.name else "unknown_tool", summary = summary, running = true, step = step)
                     recorded.add(running)
                     val idx = recorded.lastIndex
                     listener?.onUpdate(accumulated, recorded.toList(), step)
@@ -136,9 +137,14 @@ object AgentEngine {
                         AgentPermission.SMART -> tc.name in setOf("send_to_web_ai", "send_to_worker", "new_chat", "snapshot", "read_file", "write_file", "save_image", "send_file_to_web_ai", "save_web_ai_output", "click", "type", "press", "scroll", "select", "go_to", "back", "ask")
                         AgentPermission.ALL -> false
                     } else tc.name in setOf("send_to_web_ai", "new_chat", "fs_write", "fs_append", "fs_mkdir", "fs_delete", "run_command", "http_download", "web_ai_ask", "web_ai_read") || tc.name.startsWith("mcp_")
-                    val out = if (needsApproval && listener?.approve(tc) != true) {
+                    val out = if (!registered) {
+                        org.json.JSONObject().put("ok", false).put("error", org.json.JSONObject().put("code", "unknown_tool").put("message", "Tool not registered; choose from valid_tools.")).put("valid_tools", org.json.JSONArray(tools.map { it.name })).toString()
+                    } else if (needsApproval && listener?.approve(tc) != true) {
                         "ERROR: Action not approved. Ask the user to open the app and approve it."
-                    } else if (agentMode) AgentWorkerTools.execute(context, chat.id, tc) { listener?.switchTab(it) } else PetaTools.execute(context, tc, chat.id)
+                    } else if (agentMode) {
+                        val switchHandler: ((String) -> Unit)? = listener?.let { active -> { id: String -> active.switchTab(id) } }
+                        AgentWorkerTools.execute(context, chat.id, tc, switchHandler)
+                    } else PetaTools.execute(context, tc, chat.id)
                     if (out.startsWith("OPEN_URL:")) openUrl = out.removePrefix("OPEN_URL:")
                     val isError = out.startsWith("ERROR") || (agentMode && !runCatching { org.json.JSONObject(out).optBoolean("ok", false) }.getOrDefault(false))
                     val actionData = if (agentMode) runCatching { org.json.JSONObject(out).optJSONObject("data") }.getOrNull() else null
