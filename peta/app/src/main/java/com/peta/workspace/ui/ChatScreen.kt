@@ -313,18 +313,30 @@ fun ChatScreen(vm: MainViewModel, onOpenDrawer: () -> Unit) {
             }
         }
 
-        if (draft.trimStart().startsWith("/") && chat?.agentMode == true && !busy) {
+        if (draft.trimStart().startsWith("/") && !busy) {
             val command = draft.trim().lowercase()
             val choices = listOf("/ask" to com.peta.workspace.agent.AgentPermission.ASK, "/smart" to com.peta.workspace.agent.AgentPermission.SMART, "/step" to com.peta.workspace.agent.AgentPermission.STEP, "/allow" to com.peta.workspace.agent.AgentPermission.ALL)
-            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp).background(c.surface, RoundedCornerShape(14.dp)).padding(8.dp)) {
-                Text("Permissions · choose a mode", color = c.subtext, fontSize = 11.sp, modifier = Modifier.padding(start = 8.dp))
-                choices.filter { command == "/" || it.first.startsWith(command) }.forEach { (shortcut, mode) ->
+            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp).heightIn(max = 240.dp).verticalScroll(rememberScrollState()).background(c.surface, RoundedCornerShape(14.dp)).padding(8.dp)) {
+                Text("Shortcuts", color = c.subtext, fontSize = 11.sp, modifier = Modifier.padding(start = 8.dp))
+                listOf("/rooms" to "Open AI rooms", "/web" to "Open Web AI tabs", "/agent" to "Agent mode", "/api" to "API chat").filter { command == "/" || it.first.startsWith(command) }.forEach { (shortcut, label) ->
+                    Row(Modifier.fillMaxWidth().clickable {
+                        vm.setDraft("")
+                        when (shortcut) {
+                            "/rooms" -> vm.selectTab(MainTab.HOTEL)
+                            "/web" -> vm.selectTab(MainTab.WEB)
+                            "/agent" -> vm.setAgentMode(true)
+                            "/api" -> vm.setDirectWebTab(null)
+                        }
+                    }.padding(horizontal = 8.dp, vertical = 9.dp)) {
+                        Text(shortcut, color = c.accent, fontSize = 13.sp, modifier = Modifier.width(72.dp)); Text(label, color = c.text, fontSize = 13.sp)
+                    }
+                }
+                if (chat?.agentMode == true) choices.filter { command == "/" || it.first.startsWith(command) }.forEach { (shortcut, mode) ->
                     Row(Modifier.fillMaxWidth().clickable {
                         if (mode == com.peta.workspace.agent.AgentPermission.ALL) confirmAllowAll = true
                         else { permission = mode; vm.setAgentPermission(mode); vm.setDraft("") }
                     }.padding(horizontal = 8.dp, vertical = 9.dp)) {
-                        Text(shortcut, color = c.accent, fontSize = 13.sp, modifier = Modifier.width(72.dp))
-                        Text(mode.label, color = c.text, fontSize = 13.sp)
+                        Text(shortcut, color = c.accent, fontSize = 13.sp, modifier = Modifier.width(72.dp)); Text(mode.label, color = c.text, fontSize = 13.sp)
                     }
                 }
             }

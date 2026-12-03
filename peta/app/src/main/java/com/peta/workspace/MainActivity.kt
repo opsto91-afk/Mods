@@ -39,7 +39,8 @@ class MainActivity : ComponentActivity() {
             var dark by remember { mutableStateOf(SettingsStore.themeMode(this) != "light") }
             val view = LocalView.current
             val busy by vm.busy.collectAsState()
-            LaunchedEffect(busy) { view.keepScreenOn = busy || SettingsStore.keepScreenOn(this@MainActivity) }
+            val hotelBusy by vm.hotelBusy.collectAsState()
+            LaunchedEffect(busy, hotelBusy) { view.keepScreenOn = busy || hotelBusy || SettingsStore.keepScreenOn(this@MainActivity) }
             PetaTheme(dark = dark) { PetaRoot(vm) }
             LaunchedEffect(Unit) { handleShareIntent(intent, vm) }
         }

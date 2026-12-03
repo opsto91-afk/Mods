@@ -85,6 +85,7 @@ fun PetaRoot(vm: MainViewModel) {
     val inbox by vm.inbox.collectAsState()
     val approval by vm.approval.collectAsState()
     val busy by vm.busy.collectAsState()
+    val hotelBusy by vm.hotelBusy.collectAsState()
     val navHistory by vm.navHistory.collectAsState()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val edgeThreshold = with(LocalDensity.current) { 60.dp.toPx() }
@@ -96,7 +97,7 @@ fun PetaRoot(vm: MainViewModel) {
         AlertDialog(
             onDismissRequest = { deleteChatId = null },
             title = { Text("Delete chat?") },
-            text = { Text("Saved messages will remain in Saved.") },
+            text = { Text("This chat and its AI rooms will be deleted. Saved message exports remain in Saved; website conversations are not deleted.") },
             confirmButton = { TextButton(onClick = { vm.deleteChat(id); deleteChatId = null }) { Text("Delete", color = c.red) } },
             dismissButton = { TextButton(onClick = { deleteChatId = null }) { Text("Cancel") } }
         )
@@ -190,6 +191,7 @@ fun PetaRoot(vm: MainViewModel) {
                                 MainTab.INBOX -> InboxScreen(vm)
                                 MainTab.SETTINGS -> SettingsScreen(vm)
                                 MainTab.WEB -> Box(Modifier.fillMaxSize())
+                                MainTab.HOTEL -> HotelScreen(vm)
                             }
                         }
                     }
@@ -205,6 +207,9 @@ fun PetaRoot(vm: MainViewModel) {
                                 onDragEnd = { if (distance > edgeThreshold) scope.launch { drawerState.open() } }
                             )
                         })
+                }
+                if (hotelBusy && tab != MainTab.HOTEL) {
+                    androidx.compose.material3.FilledTonalButton(onClick = { vm.stopHotel() }, modifier = Modifier.align(Alignment.TopEnd).padding(12.dp)) { Text("Stop room") }
                 }
                 if (busy && tab != MainTab.CHAT) {
                     androidx.compose.material3.FilledTonalButton(onClick = { vm.stop() }, modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp)) {
@@ -272,6 +277,7 @@ private fun DrawerContent(
         Spacer(Modifier.height(10.dp))
         DrawerNavItem(Icons.Filled.ChatBubbleOutline, "Chat", currentTab == MainTab.CHAT) { onGo(MainTab.CHAT) }
         DrawerNavItem(Icons.Filled.Language, "Web AI", currentTab == MainTab.WEB) { onGo(MainTab.WEB) }
+        DrawerNavItem(Icons.Filled.ChatBubbleOutline, "AI rooms", currentTab == MainTab.HOTEL) { onGo(MainTab.HOTEL) }
         DrawerNavItem(Icons.Filled.Folder, "Projects", currentTab == MainTab.PROJECTS) { onGo(MainTab.PROJECTS) }
         DrawerNavItem(Icons.Filled.Terminal, "Tools", currentTab == MainTab.TOOLS) { onGo(MainTab.TOOLS) }
         DrawerNavItem(Icons.Filled.Bookmark, "Saved", currentTab == MainTab.SAVED) { onGo(MainTab.SAVED) }
