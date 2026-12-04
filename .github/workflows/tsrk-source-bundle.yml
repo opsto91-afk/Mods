@@ -1,0 +1,23 @@
+name: Publish TSRK source bundle
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Download pinned native source
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/llama.tar.gz" 'https://codeload.github.com/ggml-org/llama.cpp/tar.gz/6f5c9ad21746f69bbb7f3cb295a90e53fe316963'
+      - name: Package and verify source bundle
+        run: python3 .github/scripts/package_tsrk_source.py "$RUNNER_TEMP/llama.tar.gz" "$RUNNER_TEMP/TSRK-2.0.1-full-source.zip"
+      - name: Upload bundle to existing 2.0.1 release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release upload tsrk-2964df14f78f "$RUNNER_TEMP/TSRK-2.0.1-full-source.zip" --clobber
