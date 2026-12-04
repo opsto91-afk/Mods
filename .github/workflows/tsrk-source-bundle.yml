@@ -1,6 +1,10 @@
 name: Publish TSRK source bundle
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/tsrk-source-bundle.yml"
+      - ".github/scripts/package_tsrk_source.py"
 permissions:
   contents: write
 jobs:
