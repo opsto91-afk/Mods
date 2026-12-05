@@ -40,6 +40,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             OrcheTheme {
+                androidx.compose.runtime.LaunchedEffect(Unit) { checkState() }
                 Box(Modifier.fillMaxSize()) {
                     AppRoot(
                         onSend = ::send,
@@ -70,8 +71,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-
-        androidx.compose.runtime.LaunchedEffect(Unit) { checkState() }
     }
 
     @Composable
