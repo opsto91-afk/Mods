@@ -5,6 +5,7 @@ on:
     branches: [ main, 'arena/**' ]
     paths:
       - 'orchestra/**'
+      - '.github/workflows/orchestra.yml'
   workflow_dispatch:
 
 permissions:
