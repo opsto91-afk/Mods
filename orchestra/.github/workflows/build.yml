@@ -1,0 +1,49 @@
+name: Build DeepSeek APK
+
+on:
+  push:
+    branches: [ main, 'arena/**' ]
+    paths:
+      - 'orchestra/**'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: APK (arm64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fixture test for bridge.js
+        run: |
+          npm install --prefix "$RUNNER_TEMP/jsdom" jsdom@24 --no-audit --no-fund
+          NODE_PATH="$RUNNER_TEMP/jsdom/node_modules" node orchestra/tests/web_bridge_fixture.cjs
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Assemble
+        working-directory: orchestra
+        run: gradle :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Collect
+        run: |
+          mkdir -p orchestra/dist
+          cp orchestra/app/build/outputs/apk/release/app-release.apk orchestra/dist/DeepSeek-1.0.apk
+          ls -lh orchestra/dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DeepSeek-1.0
+          path: orchestra/dist/DeepSeek-1.0.apk
