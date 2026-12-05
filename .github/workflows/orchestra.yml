@@ -67,3 +67,13 @@ jobs:
         with:
           name: DeepSeek-1.0
           path: orchestra/dist/DeepSeek-1.0.apk
+
+      - name: Publish download (release)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          if ! gh release view deepseek-v1 >/dev/null 2>&1; then
+            gh release create deepseek-v1 --title "DeepSeek 1.0 (Orchestra)"               --notes "Standalone DeepSeek chat app. Hidden WebView + native chat UI. Sideload only."
+          fi
+          gh release upload deepseek-v1 orchestra/dist/DeepSeek-1.0.apk --clobber
