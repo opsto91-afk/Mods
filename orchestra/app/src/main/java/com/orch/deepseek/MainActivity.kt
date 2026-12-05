@@ -3,89 +3,55 @@ package com.orch.deepseek
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.os.Bundle
+import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceError
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.runtime.Composable
-import androidx.compose.material3.Text
-import androidx.compose.material3.Surface
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import kotlinx.coroutines.delay
 import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
 
     private var web: WebView? = null
-    private val loginMode = mutableStateOf(false)
+    private val webCreated = mutableStateOf(false)
     private var lastSent: String? = null
     private var lastSentAt = 0L
-    private var finishedLoginOnce = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // One WebView data dir per process. Second app instance gets its own.
         runCatching { WebView.setDataDirectorySuffix("orch") }
+
+        MainActivityBridge.attachFn = { wv -> attach(wv) }
 
         setContent {
             OrcheTheme {
-                androidx.compose.runtime.LaunchedEffect(Unit) { checkState() }
-                Box(Modifier.fillMaxSize()) {
-                    AppRoot(
-                        onSend = ::send,
-                        onStop = ::stop,
-                        onNewChat = ::newChat,
-                        onRetry = ::reload,
-                        onCopy = ::copyText,
-                        onCheckState = ::checkState
-                    )
-
-                    if (loginMode.value) {
-                        // Login is the only moment the page is visible.
-                        Surface(color = Bg, modifier = Modifier.fillMaxSize()) {
-                            Box(Modifier.fillMaxSize()) {
-                                WebSlot(Modifier.fillMaxSize())
-                                LoginBar(
-                                    onDone = {
-                                        loginMode.value = false
-                                        finishedLoginOnce = true
-                                        checkState()
-                                    }
-                                )
-                            }
-                        }
-                    } else {
-                        WebSlot(Modifier.size(0.dp))
+                LaunchedEffect(Unit) {
+                    while (true) {
+                        delay(3000)
+                        if (!ChatStore.webReady) diag()
                     }
                 }
-            }
-        }
-    }
-
-    @Composable
-    private fun WebSlot(modifier: Modifier) {
-        WebHost(modifier) { wv -> if (web == null) attach(wv) }
-    }
-
-    @Composable
-    private fun LoginBar(onDone: () -> Unit) {
-        androidx.compose.foundation.layout.Box(
-            Modifier.fillMaxSize().padding(bottom = 16.dp),
-            contentAlignment = androidx.compose.ui.Alignment.BottomCenter
-        ) {
-            androidx.compose.material3.Button(onClick = onDone) {
-                Text("Login ho gaya — chat par jao")
+                AppRoot(
+                    webCreated = webCreated.value,
+                    onWebCreated = { webCreated.value = true },
+                    onSend = ::send,
+                    onStop = ::stop,
+                    onNewChat = ::newChat,
+                    onReload = ::reload,
+                    onCopy = ::copyText,
+                    onToggleLog = { ChatStore.logOpen = !ChatStore.logOpen },
+                    onCheck = ::checkState
+                )
             }
         }
     }
@@ -95,6 +61,7 @@ class MainActivity : ComponentActivity() {
     @SuppressLint("SetJavaScriptEnabled", "AddJavascriptInterface")
     private fun attach(wv: WebView) {
         web = wv
+        ChatStore.log("webview created")
         wv.setBackgroundColor(0xFF0F1115.toInt())
         val s = wv.settings
         s.javaScriptEnabled = true
@@ -102,9 +69,11 @@ class MainActivity : ComponentActivity() {
         s.databaseEnabled = true
         s.loadsImagesAutomatically = true
         s.mediaPlaybackRequiresUserGesture = false
-        s.userAgentString = s.userAgentString + " OrchDeepSeek/1.0"
+        s.builtInZoomControls = false
+        s.displayZoomControls = false
         s.useWideViewPort = true
         s.loadWithOverviewMode = true
+        s.userAgentString = s.userAgentString + " OrchDeepSeek/1.0"
 
         CookieManager.getInstance().apply {
             setAcceptCookie(true)
@@ -113,24 +82,43 @@ class MainActivity : ComponentActivity() {
 
         wv.addJavascriptInterface(Bridge(), "OrchNative")
 
+        wv.webChromeClient = object : WebChromeClient() {
+            override fun onConsoleMessage(m: ConsoleMessage): Boolean {
+                if (m.message().contains("[orch]", ignoreCase = true)) {
+                    ChatStore.log("js: " + m.message().take(200))
+                }
+                return true
+            }
+        }
+
         wv.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                if (!loginMode.value) {
-                    ChatStore.webReady = false
-                    ChatStore.health = "loading…"
-                }
+                ChatStore.pageLoads = ChatStore.pageLoads + 1
+                ChatStore.log("page start: ${url?.take(80)}")
+                ChatStore.webReady = false
+                ChatStore.health = "loading…"
+                if (ChatStore.mode == UiMode.SPLASH) ChatStore.mode = UiMode.READY
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
+                ChatStore.log("page done: ${url?.take(80)}")
                 injectBridge(view)
-                ChatStore.health = "page loaded"
-                view?.postDelayed({ checkState() }, 1200)
-                view?.postDelayed({ checkState() }, 3500)
+                view?.postDelayed({ checkState() }, 1500)
+                view?.postDelayed({ checkState() }, 4000)
+            }
+
+            override fun onReceivedError(
+                view: WebView?, request: WebResourceRequest?, error: WebResourceError?
+            ) {
+                if (request?.isForMainFrame == true) {
+                    ChatStore.log("load error: ${error?.description}")
+                    ChatStore.lastError = "Page load nahi hua: ${error?.description}. Internet check karo, phir ⟳ dabao."
+                }
             }
 
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val u = request?.url?.toString() ?: return false
-                // Login + chat stay in-app; everything else goes to the real browser.
+                // Keep DeepSeek inside; anything else goes to the real browser.
                 return !(u.contains("deepseek.com") || u.startsWith("about:"))
             }
         }
@@ -143,37 +131,52 @@ class MainActivity : ComponentActivity() {
         val x = target ?: return
         val js = runCatching {
             assets.open("bridge.js").bufferedReader().use { it.readText() }
-        }.getOrNull() ?: return
+        }.getOrNull() ?: run {
+            ChatStore.log("bridge.js missing!")
+            return
+        }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            // Survives every reload/navigation; that is what makes this refresh-proof.
             runCatching { WebViewCompat.addDocumentStartJavaScript(x, js, setOf("*")) }
+                .onSuccess { ChatStore.log("bridge: document-start OK") }
+                .onFailure { ChatStore.log("bridge inject failed: ${it.message}") }
+        } else {
+            ChatStore.log("bridge: document-start NOT supported (old WebView)")
         }
         x.evaluateJavascript(js, null)
     }
 
     private fun checkState() {
-        web?.evaluateJavascript("window.__orchCmd && window.__orchCmd('state')", null)
+        web?.evaluateJavascript("window.__orchCmd && window.__orchCmd('state')", null) ?: run {
+            ChatStore.log("checkState: WebView null")
+        }
+    }
+
+    private fun diag() {
+        web?.evaluateJavascript("window.__orchCmd && window.__orchCmd('diag')", null)
     }
 
     private fun reload() {
-        ChatStore.reset()
-        loginMode.value = false
-        web?.loadUrl(SITE)
+        ChatStore.log("reload")
+        ChatStore.clearChat()
+        ChatStore.webReady = false
+        ChatStore.health = "loading…"
+        web?.loadUrl(SITE) ?: run { ChatStore.lastError = "WebView ban hi nahi raha" }
     }
 
     private fun newChat() {
-        if (ChatStore.busy) stop()
-        ChatStore.clearChat()
+        ChatStore.softNewChat()
         web?.loadUrl(SITE)
     }
 
-    // ---------- commands to the page ----------
+    // ---------- commands ----------
 
     private fun send(text: String) {
         val t = text.trim()
         if (t.isEmpty()) return
         if (!ChatStore.webReady) {
-            ChatStore.toast = "DeepSeek abhi ready nahi — thoda ruko"
+            ChatStore.toast = "DeepSeek abhi ready nahi — log dekho"
+            ChatStore.logOpen = true
+            diag()
             return
         }
         val now = System.currentTimeMillis()
@@ -186,6 +189,7 @@ class MainActivity : ComponentActivity() {
 
         ChatStore.addUser(t)
         ChatStore.startStreaming()
+        ChatStore.log("send: ${t.take(40)}")
 
         web?.post {
             web?.evaluateJavascript(
@@ -206,7 +210,7 @@ class MainActivity : ComponentActivity() {
         ChatStore.toast = "Copy ho gaya"
     }
 
-    // ---------- bridge from the page ----------
+    // ---------- bridge ----------
 
     inner class Bridge {
         @JavascriptInterface
@@ -217,59 +221,65 @@ class MainActivity : ComponentActivity() {
 
     private fun onBridge(json: String) {
         val o = runCatching { JSONObject(json) }.getOrNull() ?: return
-        when (o.optString("type")) {
+        val type = o.optString("type")
+        when (type) {
             "ready" -> {
                 ChatStore.webReady = true
                 ChatStore.health = "ready"
-                ChatStore.mode = if (loginMode.value) ChatStore.mode else UiMode.CHAT
-                if (loginMode.value) {
-                    // Login page still open: page turned chatty, so release the screen.
-                    loginMode.value = false
-                }
+                ChatStore.log("ready (answers=${o.optInt("n")})")
+                if (ChatStore.mode != UiMode.CHAT) ChatStore.mode = UiMode.CHAT
                 ChatStore.lastError = null
             }
             "login" -> {
                 ChatStore.webReady = false
                 ChatStore.health = "login needed"
-                if (!finishedLoginOnce && ChatStore.mode != UiMode.CHAT) {
-                    ChatStore.mode = UiMode.NEEDS_LOGIN
-                    loginMode.value = true
-                }
+                ChatStore.mode = UiMode.NEEDS_LOGIN
+                ChatStore.log("login screen")
             }
             "state" -> {
                 val ready = o.optBoolean("ready")
                 val login = o.optBoolean("login")
-                val loading = o.optBoolean("loading")
                 ChatStore.webReady = ready
                 ChatStore.health = when {
                     login -> "login needed"
                     ready -> "ready"
-                    loading -> "loading…"
                     else -> "not ready"
                 }
-                ChatStore.mode = when {
-                    login -> UiMode.NEEDS_LOGIN
-                    ready -> UiMode.CHAT
-                    loading -> ChatStore.mode
-                    else -> ChatStore.mode
-                }
-                if (login && !finishedLoginOnce) loginMode.value = true
-                if (ready && loginMode.value) loginMode.value = false
+                if (login) ChatStore.mode = UiMode.NEEDS_LOGIN
+                if (ready && ChatStore.mode != UiMode.CHAT) ChatStore.mode = UiMode.CHAT
+            }
+            "diag" -> {
+                ChatStore.log(
+                    "diag: host=${o.optString("href")} title=${o.optString("title")} " +
+                        "body=${o.optBoolean("bt")} input=${o.optBoolean("input")} " +
+                        "ce=${o.optInt("n")} ans=${o.optInt("answers")} login=${o.optBoolean("login")}"
+                )
             }
             "stream" -> ChatStore.updateStream(o.optString("text"))
-            "done" -> ChatStore.finishStream(o.optString("text"))
+            "done" -> {
+                ChatStore.log("done (${o.optString("text").length} chars)")
+                ChatStore.finishStream(o.optString("text"))
+            }
             "err" -> {
                 ChatStore.busy = false
                 ChatStore.streamingText = ""
-                ChatStore.lastError = when (o.optString("code")) {
-                    "NO_INPUT" -> "DeepSeek ka message box nahi mila. Reload dabao (⟳) ya ek baar login check karo."
-                    "INSERT_FAILED" -> "Message likha nahi ja saka. Reload karke dobara try karo."
-                    else -> "Kuch galat hua: ${o.optString("code")}"
+                val code = o.optString("code")
+                ChatStore.log("js error: $code ${o.optString("detail")}")
+                ChatStore.lastError = when (code) {
+                    "NO_INPUT" -> "Message box nahi mila. Web view kholo aur check karo (log dekho)."
+                    "INSERT_FAILED" -> "Message likha nahi ja saka."
+                    "TIMEOUT" -> {
+                        val t = o.optString("text")
+                        if (t.isNotBlank()) ChatStore.finishStream(t)
+                        "Reply pura detect nahi hua — 3 min wait ke baad rok diya."
+                    }
+                    else -> "Error: $code"
                 }
             }
             "stopped" -> {
                 ChatStore.busy = false
                 ChatStore.streamingText = ""
+                ChatStore.log("stopped")
             }
         }
     }

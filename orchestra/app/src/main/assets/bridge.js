@@ -90,6 +90,8 @@
     post({ type: 'state', busy: busy(), ready: !!inputEl(), login: isLogin(), n: answers().length });
   }
 
+  var MAX_WAIT_MS = 180000;   // a reply can never legitimately take longer than this
+
   function scan() {
     if (!booted) return;
     var list = answers();
@@ -97,6 +99,14 @@
     var newAnswer = list.length > nBefore;
     var b = busy();
     if (!awaiting) return;
+    if (Date.now() - sentAt > MAX_WAIT_MS) {
+      awaiting = false;
+      wentBusy = false;
+      stopTimer();
+      var a = answers();
+      post({ type: t ? 'done' : 'err', code: 'TIMEOUT', text: t || (a.length ? a[a.length - 1] : '') });
+      return;
+    }
     if (b) wentBusy = true;
     if (newAnswer && t && t !== lastText) {
       lastText = t;
@@ -211,6 +221,12 @@
       if (cmd === 'send') doSend(String(arg == null ? '' : arg));
       else if (cmd === 'stop') doStop();
       else if (cmd === 'state') emitState();
+      else if (cmd === 'diag') {
+        post({ type: 'diag', url: (location.href || '').slice(0, 120), title: (document.title || '').slice(0, 80),
+          href: (location.hostname || ''), input: !!inputEl(), stop: busy(),
+          answers: answers().length, login: isLogin(), bt: !!document.body,
+          n: qa('[contenteditable="true"]').length });
+      }
     } catch (e) {
       post({ type: 'err', code: 'CMD_FAILED', detail: String(e) });
     }
@@ -232,7 +248,7 @@
         return;
       }
       if (inputEl()) {
-        post({ type: 'ready' });
+        post({ type: 'ready', n: answers().length });
         emitState();
         clearInterval(bootTimer); bootTimer = null;
         return;
@@ -253,7 +269,7 @@
     }
     if (isLogin()) { post({ type: 'login' }); return; }
     if (inputEl()) {
-      post({ type: 'ready' });
+      post({ type: 'ready', n: answers().length });
       emitState();
       return;
     }
