@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.material3.Text
 import androidx.compose.material3.Surface
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -72,7 +71,7 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        SideEffect { checkState() }
+        androidx.compose.runtime.LaunchedEffect(Unit) { checkState() }
     }
 
     @Composable
