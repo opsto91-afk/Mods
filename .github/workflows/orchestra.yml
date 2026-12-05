@@ -44,9 +44,18 @@ jobs:
           set -o pipefail
           gradle :app:assembleRelease --no-daemon --stacktrace 2>&1 | tee /tmp/build.log
 
-      - name: Build log tail
-        if: always()
-        run: tail -n 120 /tmp/build.log || true
+      - name: Publish build log (only when build fails)
+        if: failure()
+        run: |
+          set -e
+          mkdir -p .ci
+          { echo "run: $GITHUB_RUN_ID"; echo "commit: $GITHUB_SHA"; echo; tail -n 400 /tmp/build.log; } > .ci/orchestra-build.log
+          git config user.name "orch-ci"
+          git config user.email "orch-ci@users.noreply.github.com"
+          git checkout -q -B ci-logs
+          git add -f .ci/orchestra-build.log
+          git commit -q -m "[skip ci] orchestra build log $GITHUB_RUN_ID"
+          git push -q -f origin ci-logs
 
       - name: Collect
         run: |
