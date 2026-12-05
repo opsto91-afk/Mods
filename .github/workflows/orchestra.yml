@@ -23,12 +23,16 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/jsdom" jsdom@24 --no-audit --no-fund
           NODE_PATH="$RUNNER_TEMP/jsdom/node_modules" node orchestra/tests/web_bridge_fixture.cjs
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
 
-      - uses: android-actions/setup-android@v3
+      # Android SDK is preinstalled on ubuntu-latest runners; only license dir is needed.
+      - name: Android SDK env
+        run: |
+          echo "ANDROID_HOME=${ANDROID_HOME:-/usr/local/lib/android/sdk}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}" >> "$GITHUB_ENV"
 
       - uses: gradle/actions/setup-gradle@v4
         with:
