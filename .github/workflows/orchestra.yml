@@ -40,7 +40,13 @@ jobs:
 
       - name: Assemble
         working-directory: orchestra
-        run: gradle :app:assembleRelease --no-daemon --stacktrace
+        run: |
+          set -o pipefail
+          gradle :app:assembleRelease --no-daemon --stacktrace 2>&1 | tee /tmp/build.log
+
+      - name: Build log tail
+        if: always()
+        run: tail -n 120 /tmp/build.log || true
 
       - name: Collect
         run: |
